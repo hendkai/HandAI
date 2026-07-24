@@ -21,7 +21,7 @@ def _run(argv: list[str], timeout: float = 4.0) -> subprocess.CompletedProcess[s
 
 
 def running() -> bool:
-    result = _run(["tmux", "has-session", "-t", SESSION])
+    result = _run(["tmux", "-u", "has-session", "-t", SESSION])
     return bool(result and result.returncode == 0)
 
 
@@ -31,7 +31,7 @@ def start() -> tuple[bool, str]:
     if running():
         return True, "DEMO SESSION RESUMED"
     command = f"exec sh {AGENT}"
-    result = _run(["tmux", "new-session", "-d", "-s", SESSION, command])
+    result = _run(["tmux", "-u", "new-session", "-d", "-s", SESSION, command])
     if not result or result.returncode != 0:
         detail = (result.stderr.strip() if result else "") or "TMUX START FAILED"
         return False, detail
@@ -45,10 +45,10 @@ def send(text: str) -> tuple[bool, str]:
     ok, detail = start()
     if not ok:
         return False, detail
-    result = _run(["tmux", "send-keys", "-t", SESSION, "-l", value])
+    result = _run(["tmux", "-u", "send-keys", "-t", SESSION, "-l", value])
     if not result or result.returncode != 0:
         return False, (result.stderr.strip() if result else "") or "PROMPT SEND FAILED"
-    result = _run(["tmux", "send-keys", "-t", SESSION, "Enter"])
+    result = _run(["tmux", "-u", "send-keys", "-t", SESSION, "Enter"])
     if not result or result.returncode != 0:
         return False, (result.stderr.strip() if result else "") or "ENTER SEND FAILED"
     return True, "PROMPT SENT"
@@ -57,7 +57,7 @@ def send(text: str) -> tuple[bool, str]:
 def capture(lines: int = 14) -> list[str]:
     if not running():
         return ["OFFLINE DEMO IS NOT RUNNING"]
-    result = _run(["tmux", "capture-pane", "-p", "-t", SESSION, "-S", f"-{max(1, lines)}"])
+    result = _run(["tmux", "-u", "capture-pane", "-p", "-t", SESSION, "-S", f"-{max(1, lines)}"])
     if not result or result.returncode != 0:
         return ["COULD NOT READ DEMO SESSION"]
     output = [line.rstrip() for line in result.stdout.splitlines()]
@@ -67,5 +67,5 @@ def capture(lines: int = 14) -> list[str]:
 
 
 def reset() -> bool:
-    result = _run(["tmux", "kill-session", "-t", SESSION])
+    result = _run(["tmux", "-u", "kill-session", "-t", SESSION])
     return bool(result and result.returncode == 0)

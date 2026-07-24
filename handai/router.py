@@ -116,12 +116,16 @@ def build_target(
         # The remote tmux server keeps the agent alive after you detach.
         # (No -f conf here: the compose popup config is a local concept; a remote
         # host would need its own handai install to serve the popup.)
-        tmux = ["tmux", "new-session", "-A", "-s", name, inner]
+        # `-u` makes tmux independent of the SSH account's locale. Minimal
+        # servers often report LC_CTYPE=C/ANSI_X3.4-1968 even though the
+        # handheld terminal is UTF-8 capable.
+        tmux = ["tmux", "-u", "new-session", "-A", "-s", name, inner]
         remote_cmd = " ".join(shlex.quote(a) for a in tmux)
         argv = ssh_argv(mode.host,remote_cmd,tty=True)
+        tmux_prefix="tmux -u"
         detached=(
-            f"tmux has-session -t {shlex.quote(name)} 2>/dev/null || "
-            f"tmux new-session -d -s {shlex.quote(name)} {shlex.quote(inner)}"
+            f"{tmux_prefix} has-session -t {shlex.quote(name)} 2>/dev/null || "
+            f"{tmux_prefix} new-session -d -s {shlex.quote(name)} {shlex.quote(inner)}"
         )
         detached_argv=ssh_argv(mode.host,detached,batch=True)
     else:
@@ -129,7 +133,7 @@ def build_target(
         # keybinding (popup -> OSK -> send-keys) is active in the session.
         import os
         conf = os.environ.get("HANDAI_TMUX_CONF")
-        base = ["tmux"] + (["-f", conf] if conf else [])
+        base = ["tmux", "-u"] + (["-f", conf] if conf else [])
         argv = [*base, "new-session", "-A", "-s", name, inner]
         tmux_prefix=" ".join(shlex.quote(item) for item in base)
         detached=(

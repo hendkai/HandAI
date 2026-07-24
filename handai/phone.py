@@ -47,9 +47,9 @@ def send_session_text(session:SessionInfo,text:str,enter:bool=True,timeout:float
         # base64 and decoded through stdin on the remote side, never evaluated.
         payload=base64.b64encode(text.encode()).decode("ascii")
         target=shlex.quote(session.name)
-        command=(f"printf %s {payload} | base64 -d | tmux load-buffer -b handai-phone - && "
-                 f"tmux paste-buffer -b handai-phone -t {target}"+
-                 (f" && tmux send-keys -t {target} Enter" if enter else ""))
+        command=(f"printf %s {payload} | base64 -d | tmux -u load-buffer -b handai-phone - && "
+                 f"tmux -u paste-buffer -b handai-phone -t {target}"+
+                 (f" && tmux -u send-keys -t {target} Enter" if enter else ""))
         from .remote import ssh_argv
         r=subprocess.run(ssh_argv(session.host,command,batch=True),capture_output=True,text=True,timeout=timeout)
         return r.returncode==0,(r.stderr.strip() or "sent")

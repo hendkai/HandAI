@@ -51,7 +51,7 @@ def _parse(text: str, host: str | None) -> list[SessionInfo]:
 def list_local(timeout: float = 3.0) -> list[SessionInfo]:
     try:
         r = subprocess.run(
-            ["tmux", "list-sessions", "-F", _FMT],
+            ["tmux", "-u", "list-sessions", "-F", _FMT],
             capture_output=True, text=True, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -64,7 +64,7 @@ def list_local(timeout: float = 3.0) -> list[SessionInfo]:
 def list_remote(host: str, timeout: float = 6.0) -> list[SessionInfo]:
     try:
         r = subprocess.run(
-            ssh_argv(host,f"tmux list-sessions -F '{_FMT}'",batch=True),
+            ssh_argv(host,f"tmux -u list-sessions -F '{_FMT}'",batch=True),
             capture_output=True, text=True, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -86,7 +86,7 @@ def list_all(modes: list[Mode]) -> list[SessionInfo]:
 
 
 def kill(session: SessionInfo, timeout: float = 6.0) -> bool:
-    cmd = ["tmux", "kill-session", "-t", session.name]
+    cmd = ["tmux", "-u", "kill-session", "-t", session.name]
     try:
         if session.host:
             r = subprocess.run(
@@ -102,7 +102,7 @@ def kill(session: SessionInfo, timeout: float = 6.0) -> bool:
 
 def attach_argv(session: SessionInfo) -> list[str]:
     """argv that re-enters an existing session (used by the cockpit to exec)."""
-    inner = ["tmux", "attach-session", "-t", session.name]
+    inner = ["tmux", "-u", "attach-session", "-t", session.name]
     if session.host:
         return ssh_argv(session.host," ".join(inner),tty=True)
     return inner
@@ -123,7 +123,7 @@ def from_target(target: Target) -> SessionInfo:
 
 def capture(session: SessionInfo, lines: int = 14, timeout: float = 8.0) -> list[str]:
     count=max(1,min(100,int(lines)))
-    command=["tmux","capture-pane","-p","-t",session.name,"-S",f"-{count}"]
+    command=["tmux","-u","capture-pane","-p","-t",session.name,"-S",f"-{count}"]
     try:
         if session.host:
             remote_command=" ".join(shlex.quote(item) for item in command)
@@ -145,9 +145,9 @@ def send_text(session: SessionInfo, text: str, enter: bool = True,
     value=str(text)
     if not value:return False,"PROMPT IS EMPTY"
     buffer="handai-input"
-    load=["tmux","load-buffer","-b",buffer,"-"]
-    paste=["tmux","paste-buffer","-b",buffer,"-d","-t",session.name]
-    press=["tmux","send-keys","-t",session.name,"Enter"]
+    load=["tmux","-u","load-buffer","-b",buffer,"-"]
+    paste=["tmux","-u","paste-buffer","-b",buffer,"-d","-t",session.name]
+    press=["tmux","-u","send-keys","-t",session.name,"Enter"]
     try:
         if session.host:
             command=" ".join(shlex.quote(item) for item in load)+" && "+" ".join(shlex.quote(item) for item in paste)

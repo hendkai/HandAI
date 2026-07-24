@@ -216,6 +216,13 @@ grep -q 'def discover_servers' "$TMP/rootfs/opt/handai/handai/devices.py" &&
 	echo "Wi-Fi remote server discovery is missing" >&2
 	exit 1
 }
+grep -Fq '["tmux", "-u", "new-session"' \
+	"$TMP/rootfs/opt/handai/handai/router.py" &&
+	grep -Fq 'tmux -u list-sessions' \
+		"$TMP/rootfs/opt/handai/handai/tmux.py" || {
+	echo "locale-independent UTF-8 tmux mode is missing" >&2
+	exit 1
+}
 grep -q 'class MediaKeyInput' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	grep -q '115: "volume_up"' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	grep -q 'handle_system_action' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&

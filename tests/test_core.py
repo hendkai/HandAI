@@ -551,9 +551,9 @@ class TestCdExpr(unittest.TestCase):
 class TestRouter(unittest.TestCase):
     def test_local_target(self):
         t = build_target(_claude(), LOCAL, "~/work/proj")
-        self.assertEqual(t.argv[:4], ["tmux", "new-session", "-A", "-s"])
+        self.assertEqual(t.argv[:5], ["tmux", "-u", "new-session", "-A", "-s"])
         self.assertEqual(t.detached_argv[:2],["sh","-c"])
-        self.assertIn("new-session -d",t.detached_argv[-1])
+        self.assertIn("tmux -u new-session -d",t.detached_argv[-1])
         self.assertEqual(t.session, "handai-claude-local-work-proj")
         self.assertIn("claude", t.argv[-1])
         self.assertNotIn("[ -f ~/.handai_env ]", t.argv[-1])  # oauth-device, no source
@@ -565,7 +565,7 @@ class TestRouter(unittest.TestCase):
         self.assertIn("dev@box",t.argv)
         self.assertNotIn("-t",t.detached_argv)
         self.assertIn("BatchMode=yes",t.detached_argv)
-        self.assertIn("new-session -d",t.detached_argv[-1])
+        self.assertIn("tmux -u new-session -d",t.detached_argv[-1])
         # remote token-env sources the provisioned env file
         self.assertIn(".handai_env", t.argv[-1])
 
@@ -585,7 +585,7 @@ class TestRouter(unittest.TestCase):
         provider=Provider("openclaw","OpenClaw",["openclaw","tui"],allowed_modes=["local","devbox"])
         mode=Mode("managed-home","Home Claw","openclaw-gateway",endpoint="wss://claw.example")
         target=build_target(provider,mode,"~")
-        self.assertEqual(target.argv[0],"tmux")
+        self.assertEqual(target.argv[:2],["tmux","-u"])
         self.assertIn("wss://claw.example",target.display)
         self.assertNotIn("--url",target.detached_argv[-1])
         self.assertNotIn("--token",target.detached_argv[-1])
@@ -771,8 +771,8 @@ class TestOfflineDemo(unittest.TestCase):
         ]
         ok,message=demo.start()
         self.assertTrue(ok);self.assertIn("STARTED",message)
-        self.assertEqual(run.call_args_list[-1].args[0][:5],
-                         ["tmux","new-session","-d","-s",demo.SESSION])
+        self.assertEqual(run.call_args_list[-1].args[0][:6],
+                         ["tmux","-u","new-session","-d","-s",demo.SESSION])
 
     @patch("handai.demo.start", return_value=(True,"ready"))
     @patch("handai.demo._run")
@@ -781,9 +781,9 @@ class TestOfflineDemo(unittest.TestCase):
         ok,_=demo.send("hello; not shell code")
         self.assertTrue(ok)
         self.assertEqual(run.call_args_list[0].args[0],
-                         ["tmux","send-keys","-t",demo.SESSION,"-l","hello; not shell code"])
+                         ["tmux","-u","send-keys","-t",demo.SESSION,"-l","hello; not shell code"])
         self.assertEqual(run.call_args_list[1].args[0],
-                         ["tmux","send-keys","-t",demo.SESSION,"Enter"])
+                         ["tmux","-u","send-keys","-t",demo.SESSION,"Enter"])
 
     @patch("handai.demo.running", return_value=True)
     @patch("handai.demo._run")
@@ -808,7 +808,7 @@ class TestTmuxParse(unittest.TestCase):
         from handai.tmux import SessionInfo, attach_argv
         local = SessionInfo("handai-x", 1, False, host=None)
         remote = SessionInfo("handai-y", 1, False, host="dev@box")
-        self.assertEqual(attach_argv(local), ["tmux", "attach-session", "-t", "handai-x"])
+        self.assertEqual(attach_argv(local), ["tmux", "-u", "attach-session", "-t", "handai-x"])
         self.assertEqual(attach_argv(remote)[0], "ssh")
 
     @patch("handai.tmux.subprocess.run")
@@ -832,9 +832,9 @@ class TestTmuxParse(unittest.TestCase):
         ok,message=tmux.send_text(session,"hello; still literal")
         self.assertTrue(ok);self.assertEqual(message,"PROMPT SENT")
         self.assertEqual(run.call_args_list[0].kwargs["input"],"hello; still literal")
-        self.assertEqual(run.call_args_list[0].args[0][:3],["tmux","load-buffer","-b"])
+        self.assertEqual(run.call_args_list[0].args[0][:4],["tmux","-u","load-buffer","-b"])
         self.assertEqual(run.call_args_list[-1].args[0],
-                         ["tmux","send-keys","-t","handai-demo","Enter"])
+                         ["tmux","-u","send-keys","-t","handai-demo","Enter"])
 
     @patch("handai.tmux.subprocess.run")
     def test_capture_trims_empty_terminal_rows(self,run):
@@ -1161,9 +1161,9 @@ class TestCompose(unittest.TestCase):
         from handai.compose import send_keys_argv, enter_argv
         self.assertEqual(
             send_keys_argv("mysess", "-rf hello"),
-            ["tmux", "send-keys", "-t", "mysess", "-l", "--", "-rf hello"],
+            ["tmux", "-u", "send-keys", "-t", "mysess", "-l", "--", "-rf hello"],
         )
-        self.assertEqual(enter_argv("mysess"), ["tmux", "send-keys", "-t", "mysess", "Enter"])
+        self.assertEqual(enter_argv("mysess"), ["tmux", "-u", "send-keys", "-t", "mysess", "Enter"])
 
 
 class TestVoiceInput(unittest.TestCase):

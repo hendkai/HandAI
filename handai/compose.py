@@ -21,11 +21,11 @@ from .remote import ssh_argv
 def send_keys_argv(target: str, text: str) -> list[str]:
     """argv that injects literal text into the target pane (no key-name parsing,
     `--` guards text starting with '-')."""
-    return ["tmux", "send-keys", "-t", target, "-l", "--", text]
+    return ["tmux", "-u", "send-keys", "-t", target, "-l", "--", text]
 
 
 def enter_argv(target: str) -> list[str]:
-    return ["tmux", "send-keys", "-t", target, "Enter"]
+    return ["tmux", "-u", "send-keys", "-t", target, "Enter"]
 
 
 def send_text(target: str, text: str, enter: bool = True, timeout: float = 5.0,
