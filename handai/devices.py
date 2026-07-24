@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import os
 import re
+import socket
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 _HOST = re.compile(r"^(?:[A-Za-z0-9_.-]+@)?(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?$")
+_DISCOVERY_PORTS = {
+    "openclaw-gateway": (18789,),
+    "hermes-api": (8642, 8000),
+}
 
 
 def state_dir() -> Path:
@@ -72,6 +80,120 @@ class RemoteDevice:
     kind: str  # ssh | openclaw-gateway | hermes-api
     address: str
     default_workdir: str = "~/projects"
+
+
+@dataclass(frozen=True)
+class DiscoveredServer:
+    kind: str
+    host: str
+    port: int
+
+    @property
+    def address(self) -> str:
+        scheme = "ws" if self.kind == "openclaw-gateway" else "http"
+        return f"{scheme}://{self.host}:{self.port}"
+
+    @property
+    def label(self) -> str:
+        name = "OPENCLAW" if self.kind == "openclaw-gateway" else "HERMES"
+        return f"{name}  {self.host}:{self.port}"
+
+
+def wifi_candidate_hosts(route_output: str, neighbor_output: str,
+                         iface: str, limit: int = 254) -> list[str]:
+    """Build a bounded host list from the connected Wi-Fi route.
+
+    Large networks are deliberately restricted to the handheld's local /24;
+    this keeps discovery quick and avoids scanning unrelated routed networks.
+    """
+    networks: list[ipaddress.IPv4Network] = []
+    own: set[ipaddress.IPv4Address] = set()
+    for line in str(route_output).splitlines():
+        fields = line.split()
+        if not fields or ("dev" in fields and
+                          fields[fields.index("dev")+1] != iface):
+            continue
+        if "src" in fields:
+            try:
+                own.add(ipaddress.IPv4Address(fields[fields.index("src")+1]))
+            except (ValueError, IndexError):
+                pass
+        token = fields[0]
+        if token == "default":
+            continue
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            continue
+        if not isinstance(network, ipaddress.IPv4Network):
+            continue
+        if network.prefixlen < 24:
+            source = next((item for item in own if item in network), None)
+            if source:
+                network = ipaddress.ip_network(f"{source}/24", strict=False)
+            else:
+                continue
+        networks.append(network)
+    neighbors: list[ipaddress.IPv4Address] = []
+    for line in str(neighbor_output).splitlines():
+        try:
+            address = ipaddress.IPv4Address(line.split()[0])
+        except (ValueError, IndexError):
+            continue
+        if any(address in network for network in networks) and address not in own:
+            neighbors.append(address)
+    all_hosts = [host for network in networks for host in network.hosts()
+                 if host not in own]
+    ordered = list(dict.fromkeys(neighbors + all_hosts))
+    return [str(host) for host in ordered[:max(0, limit)]]
+
+
+def _probe_servers(kind: str, hosts: list[str], timeout: float = 0.18,
+                   connector=socket.create_connection) -> list[DiscoveredServer]:
+    ports = _DISCOVERY_PORTS.get(kind, ())
+    if not ports or not hosts:
+        return []
+
+    def probe(host: str, port: int) -> DiscoveredServer | None:
+        try:
+            connection = connector((host, port), timeout=timeout)
+            connection.close()
+            return DiscoveredServer(kind, host, port)
+        except OSError:
+            return None
+
+    found: list[DiscoveredServer] = []
+    with ThreadPoolExecutor(max_workers=min(32, max(1, len(hosts)))) as pool:
+        futures = [pool.submit(probe, host, port)
+                   for host in hosts for port in ports]
+        for future in as_completed(futures):
+            result = future.result()
+            if result:
+                found.append(result)
+    return sorted(found, key=lambda item: (ipaddress.ip_address(item.host), item.port))
+
+
+def discover_servers(kind: str, iface: str, timeout: float = 0.18) -> list[DiscoveredServer]:
+    """Find conventional Hermes/OpenClaw endpoints on the connected Wi-Fi LAN."""
+    if kind not in _DISCOVERY_PORTS or not iface:
+        return []
+    try:
+        routes = subprocess.run(
+            ["ip", "-4", "route", "show", "dev", iface],
+            capture_output=True, text=True, timeout=3,
+        )
+        neighbors = subprocess.run(
+            ["ip", "-4", "neigh", "show", "dev", iface],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    hosts = wifi_candidate_hosts(
+        routes.stdout if routes.returncode == 0 else "",
+        neighbors.stdout if neighbors.returncode == 0 else "",
+        iface,
+    )
+    return _probe_servers(kind, hosts, timeout)
 
 
 def load(path: Path | None = None) -> list[RemoteDevice]:

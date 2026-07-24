@@ -65,6 +65,11 @@ def _iface() -> str:
     return detect_iface(_list_ifaces()) or "wlan0"
 
 
+def current_iface() -> str:
+    """Return the interface used by Wi-Fi setup and LAN discovery."""
+    return _iface()
+
+
 def available() -> bool:
     return shutil.which("wpa_cli") is not None
 

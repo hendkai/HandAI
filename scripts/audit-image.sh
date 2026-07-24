@@ -127,6 +127,7 @@ for path in \
 	opt/handai/net/up.sh \
 	opt/handai/net/chip.sh \
 	usr/sbin/iw \
+	sbin/ip \
 	usr/bin/killall \
 	usr/share/handai/demo-agent.sh \
 	usr/bin/pipewire \
@@ -204,6 +205,13 @@ grep -q 'def _alsa_volume_controls' "$TMP/rootfs/opt/handai/handai/audio.py" &&
 	grep -q 'route_h700_codec' "$TMP/rootfs/etc/init.d/S45handai-audio" &&
 	grep -q 'AUDIO_ERROR' "$TMP/rootfs/usr/sbin/handai-boot-log" || {
 	echo "H700 PipeWire-to-ALSA volume fallback is missing" >&2
+	exit 1
+}
+grep -q 'def discover_servers' "$TMP/rootfs/opt/handai/handai/devices.py" &&
+	grep -q 'SCAN WIFI' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q '18789' "$TMP/rootfs/opt/handai/handai/devices.py" &&
+	grep -q '8642' "$TMP/rootfs/opt/handai/handai/devices.py" || {
+	echo "Wi-Fi remote server discovery is missing" >&2
 	exit 1
 }
 grep -q 'class MediaKeyInput' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&

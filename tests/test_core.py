@@ -221,6 +221,20 @@ class TestPixelGuiPure(unittest.TestCase):
         self.assertEqual({key:provider_brand(key).wordmark for key in expected},expected)
         self.assertEqual(provider_brand("custom-agent").wordmark,"AI AGENT")
 
+    def test_remote_server_scan_returns_selected_detected_url(self):
+        cockpit=object.__new__(PixelCockpit)
+        selected=devices.DiscoveredServer(
+            "openclaw-gateway","192.168.50.8",18789
+        )
+        answers=iter(["SCAN WIFI",selected])
+        cockpit.pick=lambda *_args,**_kwargs:next(answers)
+        cockpit.draw_busy=lambda *_args,**_kwargs:None
+        cockpit.toast=lambda *_args,**_kwargs:None
+        with patch.object(network,"current_iface",return_value="wlan0"), \
+                patch.object(devices,"discover_servers",return_value=[selected]):
+            address=cockpit.discover_remote_server("openclaw-gateway")
+        self.assertEqual(address,"ws://192.168.50.8:18789")
+
 
 class TestNativeOAuth(unittest.TestCase):
     def test_initial_pty_answer_waits_for_selection_prompt(self):
@@ -542,6 +556,53 @@ class TestManagedDevices(unittest.TestCase):
         with self.assertRaises(ValueError):devices.validate_gateway_url("ws://claw.example")
         self.assertEqual(devices.validate_hermes_url("http://100.64.1.3:8642"),"http://100.64.1.3:8642")
         with self.assertRaises(ValueError):devices.validate_hermes_url("http://hermes.example")
+
+    def test_wifi_candidates_prioritize_neighbors_and_exclude_handheld(self):
+        routes=("192.168.50.0/24 dev wlan0 proto kernel scope link "
+                "src 192.168.50.42\n")
+        neighbors="192.168.50.9 dev wlan0 lladdr aa:bb REACHABLE\n"
+        hosts=devices.wifi_candidate_hosts(routes,neighbors,"wlan0",limit=4)
+        self.assertEqual(hosts,[
+            "192.168.50.9","192.168.50.1","192.168.50.2","192.168.50.3"
+        ])
+        self.assertNotIn("192.168.50.42",hosts)
+
+    def test_large_wifi_route_is_bounded_to_handheld_local_24(self):
+        routes="10.20.0.0/16 dev wlan0 scope link src 10.20.7.23\n"
+        hosts=devices.wifi_candidate_hosts(routes,"","wlan0")
+        self.assertEqual(hosts[0],"10.20.7.1")
+        self.assertTrue(all(host.startswith("10.20.7.") for host in hosts))
+        self.assertNotIn("10.20.7.23",hosts)
+
+    def test_openclaw_wifi_probe_builds_selectable_url(self):
+        class Connection:
+            def close(self):pass
+        def connector(target,timeout):
+            host,port=target
+            if host=="192.168.1.8" and port==18789:return Connection()
+            raise OSError("closed")
+        found=devices._probe_servers(
+            "openclaw-gateway",["192.168.1.7","192.168.1.8"],
+            connector=connector,
+        )
+        self.assertEqual(found,[
+            devices.DiscoveredServer("openclaw-gateway","192.168.1.8",18789)
+        ])
+        self.assertEqual(found[0].address,"ws://192.168.1.8:18789")
+        self.assertIn("OPENCLAW",found[0].label)
+
+    def test_hermes_wifi_probe_checks_known_ports(self):
+        class Connection:
+            def close(self):pass
+        ports=[]
+        def connector(target,timeout):
+            _host,port=target;ports.append(port)
+            if port==8642:return Connection()
+            raise OSError("closed")
+        found=devices._probe_servers("hermes-api",["192.168.1.12"],
+                                     connector=connector)
+        self.assertEqual(set(ports),{8642,8000})
+        self.assertEqual(found[0].address,"http://192.168.1.12:8642")
 
     def test_config_loads_managed_targets(self):
         with tempfile.TemporaryDirectory() as d:

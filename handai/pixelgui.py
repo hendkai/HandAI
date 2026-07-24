@@ -1523,6 +1523,28 @@ class PixelCockpit:
         preferences.mark_completed();self.status="SETUP COMPLETE"
         self.toast("HANDAI IS READY",["START A SESSION, THEN PAIR PHONE KEYBOARD FROM HOME."])
 
+    def discover_remote_server(self,kind:str)->str|None:
+        title="OPENCLAW GATEWAY" if kind=="openclaw-gateway" else "HERMES SERVER"
+        method=self.pick(f"ADD {title}",["SCAN WIFI","ENTER URL MANUALLY"],
+                         subtitle="FIND A SERVER ON THE SAME WIFI NETWORK")
+        if method is None:return None
+        if method=="ENTER URL MANUALLY":
+            prompt="WS OR WSS URL" if kind=="openclaw-gateway" else "HTTP OR HTTPS URL"
+            initial="ws://192.168." if kind=="openclaw-gateway" else "http://192.168."
+            return self.prompt(prompt,initial)
+        iface=network.current_iface()
+        self.draw_busy(f"SCANNING {iface.upper()} FOR {title}")
+        found=devices.discover_servers(kind,iface)
+        if not found:
+            self.toast(f"NO {title} FOUND",[
+                "CHECK THAT SERVER AND HANDHELD USE THE SAME WIFI.",
+                "NON-STANDARD PORTS MUST BE ENTERED MANUALLY.",
+            ])
+            return None
+        selected=self.pick(f"{title} FOUND",found,lambda item:item.label,
+                           subtitle=f"WIFI {iface} - SELECT SERVER")
+        return selected.address if selected else None
+
     def remote_devices(self):
         while True:
             saved=devices.load()
@@ -1542,24 +1564,26 @@ class PixelCockpit:
                 dev=devices.RemoteDevice(devices.slug(label),label,"ssh",address,wd)
                 devices.upsert(dev);self.cfg.reload_devices();self.setup_ssh(dev)
             elif item=="ADD OPENCLAW GATEWAY":
-                label=self.prompt("GATEWAY NAME")
-                if not label:continue
-                address=self.prompt("WS OR WSS URL","ws://100.")
+                address=self.discover_remote_server("openclaw-gateway")
                 if not address:continue
                 try:address=devices.validate_gateway_url(address)
                 except ValueError as e:self.toast(str(e));continue
+                host=address.split("://",1)[-1].split(":",1)[0]
+                label=self.prompt("GATEWAY NAME",f"OpenClaw {host}")
+                if not label:continue
                 dev=devices.RemoteDevice(devices.slug(label),label,"openclaw-gateway",address,"~")
                 devices.upsert(dev);self.cfg.reload_devices()
                 token=self.prompt("GATEWAY TOKEN","",True)
                 if token:self.secrets.set("gateway:managed-"+dev.id,token)
                 self.status=f"ADDED OPENCLAW GATEWAY {label}"
             elif item=="ADD HERMES SERVER":
-                label=self.prompt("HERMES SERVER NAME")
-                if not label:continue
-                address=self.prompt("HTTP OR HTTPS URL","http://100.")
+                address=self.discover_remote_server("hermes-api")
                 if not address:continue
                 try:address=devices.validate_hermes_url(address)
                 except ValueError as e:self.toast(str(e));continue
+                host=address.split("://",1)[-1].split(":",1)[0]
+                label=self.prompt("HERMES SERVER NAME",f"Hermes {host}")
+                if not label:continue
                 dev=devices.RemoteDevice(devices.slug(label),label,"hermes-api",address,"~")
                 devices.upsert(dev);self.cfg.reload_devices()
                 token=self.prompt("REMOTE LOGIN TOKEN","",True)
