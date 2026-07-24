@@ -26,3 +26,9 @@ All six compositions are released under **CC0 1.0 Universal**. Attribution is
 not legally required, but HandAI credits the composer prominently because it is
 the right thing to do. HandAI's source code remains under its repository
 license; the audio assets retain their documented CC0 status.
+
+Discover and support the composer through
+[Zane Little's official website](https://zanelittle.com/),
+[OpenGameArt profile](https://opengameart.org/users/zane-little-music),
+[Ko-fi page](https://ko-fi.com/zanelittle), and
+[SoundCloud](https://soundcloud.com/zane-little).

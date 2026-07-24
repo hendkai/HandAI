@@ -1,5 +1,9 @@
 # HandAI
 
+[![CI](https://github.com/hendkai/HandAI/actions/workflows/ci.yml/badge.svg)](https://github.com/hendkai/HandAI/actions/workflows/ci.yml)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
+[![Target: RG35xxSP](https://img.shields.io/badge/target-RG35xxSP-00d7ff)](handai-os/README.md)
+
 > **Lizenz:** Öffentlich einsehbar und für nicht-kommerzielle Nutzung,
 > Änderung und Weitergabe freigegeben unter der
 > [PolyForm Noncommercial License 1.0.0](LICENSE). Kommerzielle Nutzung ist
@@ -21,6 +25,30 @@ Cloud-Sandbox aus. Lokale Ausführung bleibt als Option erhalten.
   Providers an (kein lokales Modell — 1 GB RAM gibt das nicht her).
 - **Remote** = SSH auf eine Devbox / Cloud-Sandbox, die den Agenten fährt. Ideal für
   `hermes` und `codex-remote`. Die Sitzung überlebt Detach/Standby des Handhelds.
+
+## HandAI auf dem RG35xxSP
+
+| Reale Aufnahme vom Handheld | Ausgeliefertes HandAI-Boot-Artwork |
+|---|---|
+| [![HandAI-Sitzungsdiagnose auf einem RG35xxSP](docs/images/handai-rg35xxsp-session.jpg)](docs/images/handai-rg35xxsp-session.jpg) | [![HandAI-Bootscreen](docs/images/handai-boot-screen.png)](docs/images/handai-boot-screen.png) |
+| Echte Hardware-Aufnahme während einer Sitzungsdiagnose | Boot-Grafik des aktuellen RG35xxSP-Images |
+
+Die Oberfläche läuft nativ mit 640×480 Pixeln und ist vollständig mit Steuerkreuz,
+`A` und `B` bedienbar. Weitere unveränderte Geräteaufnahmen sind willkommen; bitte
+keine Zugangsdaten, Tokens oder privaten Repository-Namen mitfotografieren.
+
+## Was bereits funktioniert
+
+- Nur einsatzbereite lokale oder konfigurierte Remote-Agenten erscheinen unter
+  **New Session**; installierte Agenten werden als **Installed** markiert.
+- HandAI erkennt erreichbare Rechner, dort installierte Agenten und Git-Projekte.
+  Workspaces erscheinen als Projektnamen statt als einzutippende Pfade.
+- Tailscale, SSH, Hermes und OpenClaw besitzen geführte Kopplungs- und
+  Verbindungsabläufe sowie einen sichtbaren Remote-Status.
+- Die temporäre Phone Keyboard-Weboberfläche überträgt lange OAuth-Codes, Tokens
+  und Prompts, ohne sie mühsam am Handheld einzutippen.
+- Lokale Whisper-Transkription und die abgesicherte Codex-Sprachsteuerung laden
+  kein Mikrofon-Audio zu einem KI-Anbieter hoch.
 
 ## Warum das so gebaut ist
 Zwei Ideen tragen alles (Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):
@@ -179,3 +207,31 @@ python -m handai --ui pixel
 Die `command`/`oauth_profiles` in der Config sind gegen aktuelle CLI-Hilfen und
 Herstellerdokumentation geprüfte Defaults. Bei einem späteren CLI-Upgrade werden
 sie rein datengetrieben angepasst. Siehe [docs/PROVIDERS.md](docs/PROVIDERS.md).
+
+## Musik und Credits
+
+Der komplette Offline-Soundtrack stammt von **Zane Little Music (Zane Little)**.
+Vielen Dank für die sechs unter
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
+veröffentlichten Stücke:
+
+- Flowerbed Fields
+- Apple Cider
+- Pixel Sprinter
+- The Cool Factor
+- Heroic Loop
+- Void Estate
+
+Zane und seine Musik:
+
+- [Offizielle Website](https://zanelittle.com/)
+- [OpenGameArt-Profil](https://opengameart.org/users/zane-little-music)
+- [Ko-fi – Musik unterstützen](https://ko-fi.com/zanelittle)
+- [SoundCloud](https://soundcloud.com/zane-little)
+
+Die unveränderten Quellseiten jedes Titels, Dateizuordnung und
+Konvertierungsdetails stehen in
+[handai/assets/music/SOURCE.md](handai/assets/music/SOURCE.md). Eine kompakte
+Albumübersicht enthält [docs/CHIPTUNE_ALBUM.md](docs/CHIPTUNE_ALBUM.md).
+Die CC0-Musik bleibt unabhängig von der PolyForm-Lizenz des HandAI-Quellcodes
+unter ihrer jeweiligen CC0-Freigabe.
