@@ -34,7 +34,7 @@ from handai.router import _cd_expr, build_target, session_name
 from handai.secrets import SecretStore
 from handai import remote, tmux
 from handai import phone, tailscale, voice_control
-from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PixelCockpit, SDL, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT, _LOWER_FONT
+from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PROVIDER_MARK_PIXELS, PixelCockpit, SDL, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT, _LOWER_FONT
 
 
 def _claude():
@@ -312,6 +312,14 @@ class TestPixelGuiPure(unittest.TestCase):
                   "hermes":"HERMES","opencode":"OPENCODE","openclaw":"OPENCLAW"}
         self.assertEqual({key:provider_brand(key).wordmark for key in expected},expected)
         self.assertEqual(provider_brand("custom-agent").wordmark,"AI AGENT")
+
+    def test_provider_marks_are_distinct_square_pixel_assets(self):
+        self.assertEqual(set(PROVIDER_MARK_PIXELS),{"claude","codex","hermes","opencode","openclaw"})
+        self.assertEqual(len(set(PROVIDER_MARK_PIXELS.values())),5)
+        for provider,pixels in PROVIDER_MARK_PIXELS.items():
+            self.assertGreaterEqual(len(pixels),16,provider)
+            self.assertTrue(all(len(row)==len(pixels) for row in pixels),provider)
+            self.assertTrue(all(set(row)<={"#","."} for row in pixels),provider)
 
     def test_remote_server_scan_returns_selected_detected_url(self):
         cockpit=object.__new__(PixelCockpit)

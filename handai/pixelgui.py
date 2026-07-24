@@ -243,13 +243,124 @@ class ProviderBrand:
 
 
 PROVIDER_BRANDS = {
-    "claude": ProviderBrand("claude","CLAUDE","THINK DEEPLY. BUILD CAREFULLY.",(218,119,87),(48,25,20),"spark"),
-    "codex": ProviderBrand("codex","CODEX","SHIP CODE FROM ANYWHERE.",(62,207,142),(8,45,38),"code"),
-    "hermes": ProviderBrand("hermes","HERMES","FAST AGENTS. SHARED SKILLS.",(245,190,67),(48,31,70),"wings"),
-    "opencode": ProviderBrand("opencode","OPENCODE","OPEN TOOLS. OPEN WORKFLOW.",(92,151,255),(19,31,77),"brackets"),
-    "openclaw": ProviderBrand("openclaw","OPENCLAW","YOUR CLAW. YOUR MACHINE.",(255,91,91),(72,17,25),"claw"),
+    "claude": ProviderBrand("claude","CLAUDE","THINK DEEPLY. BUILD CAREFULLY.",(218,119,87),(48,25,20),"claude"),
+    "codex": ProviderBrand("codex","CODEX","SHIP CODE FROM ANYWHERE.",(62,207,142),(8,45,38),"codex"),
+    "hermes": ProviderBrand("hermes","HERMES","FAST AGENTS. SHARED SKILLS.",(245,190,67),(48,31,70),"hermes"),
+    "opencode": ProviderBrand("opencode","OPENCODE","OPEN TOOLS. OPEN WORKFLOW.",(92,151,255),(19,31,77),"opencode"),
+    "openclaw": ProviderBrand("openclaw","OPENCLAW","YOUR CLAW. YOUR MACHINE.",(255,91,91),(72,17,25),"openclaw"),
 }
 DEFAULT_PROVIDER_BRAND = ProviderBrand("provider","AI AGENT","LOCAL OR REMOTE. YOU DECIDE.",(50,215,207),(15,35,50),"bot")
+
+# Pixel adaptations of the providers' official marks. They stay deliberately
+# monochrome so each logo remains legible on the 640x480 handheld display.
+PROVIDER_MARK_PIXELS: dict[str,tuple[str,...]] = {
+    "claude": (
+        "........................",
+        "........................",
+        ".......##...............",
+        ".......##....#..........",
+        ".......###...#..........",
+        "........##..##...##.....",
+        "....##..###.##..###.....",
+        "....###..##.##.###......",
+        ".....###.########.......",
+        ".......#########........",
+        "........########.####...",
+        "...#####.###########....",
+        "...##############.......",
+        ".........############...",
+        ".......#########...##...",
+        "......##..#######.......",
+        "....###..#..#.####......",
+        "........##.##.##.##.....",
+        ".......##..##..##.......",
+        ".......#...##...#.......",
+        "...........#............",
+        "...........#............",
+        "........................",
+        "........................",
+    ),
+    "codex": (
+        "........................",
+        "........................",
+        "..........##............",
+        "........######..........",
+        ".......##....#####......",
+        "......##...###...##.....",
+        "....###...##......##....",
+        "...####..##..###...#....",
+        "...#..#..#..##.###.#....",
+        "..##..#..#####...###....",
+        "..##..#..##..##...##....",
+        "..##..#..#....###..##...",
+        "...#...###....#.##..#...",
+        "...##...###..##.##..#...",
+        "...####...#####.##..#...",
+        "...##.###.##..#.##.##...",
+        "...##...##...##.####....",
+        "....##.....###..###.....",
+        ".....##...###...##......",
+        "......#####....##.......",
+        "..........######........",
+        "............##..........",
+        "........................",
+        "........................",
+    ),
+    "hermes": (
+        "....##....##....",
+        "...####..####...",
+        "..####.##.####..",
+        "....###..###....",
+        ".......##.......",
+        ".....######.....",
+        "....##.##.##....",
+        ".....##..##.....",
+        "......####......",
+        "......####......",
+        ".....##..##.....",
+        "....##.##.##....",
+        "......####......",
+        ".......##.......",
+        "......####......",
+        ".......##.......",
+    ),
+    "opencode": (
+        "################",
+        "################",
+        "################",
+        "################",
+        "####........####",
+        "####........####",
+        "####........####",
+        "####........####",
+        "####........####",
+        "####........####",
+        "####........####",
+        "####........####",
+        "################",
+        "################",
+        "################",
+        "################",
+    ),
+    "openclaw": (
+        "....##....##....",
+        ".....##..##.....",
+        "......####......",
+        "..##.######.##..",
+        ".####.####.####.",
+        "#####.####.#####",
+        ".####.####.####.",
+        "..############..",
+        "...###.##.###...",
+        "...##########...",
+        "....##.##.##....",
+        "....########....",
+        ".....######.....",
+        ".....##..##.....",
+        "....###..###....",
+        "....##....##....",
+    ),
+}
 
 
 def provider_brand(provider_id:str) -> ProviderBrand:
@@ -708,29 +819,19 @@ class PixelCockpit:
             u.rect(x+58+index*5,y+15-height,3,height,bar_color)
 
     def draw_provider_mark(self,brand:ProviderBrand,x:int,y:int,size:int=92):
-        """Draw a chunky original pixel interpretation of the provider identity."""
-        u=self.ui;c=brand.accent;d=brand.deep;s=max(4,size//12)
+        """Draw a pixel adaptation of the provider's recognizable official mark."""
+        u=self.ui;c=brand.accent;d=brand.deep
         u.rect(x,y,size,size,d);u.frame(x,y,size,size,c,4)
-        cx=x+size//2;cy=y+size//2
-        if brand.mark=="spark":
-            u.rect(cx-s, y+14,2*s,size-28,c);u.rect(x+14,cy-s,size-28,2*s,c)
-            u.rect(cx-3*s,cy-3*s,2*s,2*s,c);u.rect(cx+s,cy+s,2*s,2*s,c)
-            u.rect(cx+s,cy-3*s,2*s,2*s,c);u.rect(cx-3*s,cy+s,2*s,2*s,c)
-        elif brand.mark=="code":
-            u.frame(x+18,y+18,size-36,size-36,c,8);u.rect(x+size-30,cy-10,20,20,d)
-            u.rect(cx-5,cy-5,10,10,c)
-        elif brand.mark=="wings":
-            u.rect(cx-5,y+20,10,size-40,c);u.rect(cx-23,cy-5,46,10,c)
-            for i in range(3):
-                u.rect(x+10+i*6,y+24+i*8,24-i*6,6,c);u.rect(cx+10,y+24+i*8,24-i*6,6,c)
-        elif brand.mark=="brackets":
-            u.rect(x+18,y+22,8,size-44,c);u.rect(x+18,y+22,24,8,c);u.rect(x+18,y+size-30,24,8,c)
-            u.rect(x+size-26,y+22,8,size-44,c);u.rect(x+size-42,y+22,24,8,c);u.rect(x+size-42,y+size-30,24,8,c)
-        elif brand.mark=="claw":
-            for i,h in enumerate((40,55,46)):
-                px=x+24+i*18;u.rect(px,y+18,8,h,c);u.rect(px-6,y+18,14,8,c)
-            u.rect(x+22,y+68,size-44,10,c);u.rect(x+30,y+76,size-60,7,c)
+        pixels=PROVIDER_MARK_PIXELS.get(brand.mark)
+        if pixels:
+            rows=len(pixels);cols=max(map(len,pixels));padding=max(8,size//10)
+            scale=max(1,min((size-2*padding)//cols,(size-2*padding)//rows))
+            ox=x+(size-cols*scale)//2;oy=y+(size-rows*scale)//2
+            for row,line in enumerate(pixels):
+                for col,pixel in enumerate(line):
+                    if pixel=="#":u.rect(ox+col*scale,oy+row*scale,scale,scale,c)
         else:
+            cx=x+size//2
             u.rect(x+18,y+24,size-36,size-44,c);u.rect(x+27,y+34,size-54,size-62,d)
             u.rect(x+34,y+42,8,8,c);u.rect(x+size-42,y+42,8,8,c);u.rect(cx-4,y+10,8,14,c)
 

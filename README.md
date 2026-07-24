@@ -29,10 +29,16 @@ tmux sessions.
 |---|---|
 | [![HandAI main cockpit](docs/images/handai-home.png)](docs/images/handai-home.png) | [![HandAI Claude provider home](docs/images/handai-claude-provider.png)](docs/images/handai-claude-provider.png) |
 | Sessions, providers, network, voice, phone input, agents, and settings | Ready actions for sessions, OAuth, remote targets, connection tests, and skills |
+| Codex provider home | Hermes provider home |
+| [![HandAI Codex provider home](docs/images/handai-codex-provider.png)](docs/images/handai-codex-provider.png) | [![HandAI Hermes provider home](docs/images/handai-hermes-provider.png)](docs/images/handai-hermes-provider.png) |
+| OpenCode provider home | OpenClaw provider home |
+| [![HandAI OpenCode provider home](docs/images/handai-opencode-provider.png)](docs/images/handai-opencode-provider.png) | [![HandAI OpenClaw provider home](docs/images/handai-openclaw-provider.png)](docs/images/handai-openclaw-provider.png) |
 
 The native interface uses a 640×480 logical canvas and can be controlled
 entirely with the D-pad, `A`, and `B`. Additional unedited hardware photographs
 are welcome; never include credentials, tokens, or private repository names.
+Provider homes use recognizable pixel adaptations of the original marks; see
+[Provider brand assets](docs/BRAND_ASSETS.md) for sources and trademark notes.
 
 ## Highlights
 
