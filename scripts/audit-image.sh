@@ -76,6 +76,7 @@ for path in \
 	opt/handai/handai/pixelgui.py \
 	opt/handai/handai/bootdiag.py \
 	opt/handai/handai/audio.py \
+	opt/handai/handai/updater.py \
 	opt/handai/handai/network.py \
 	opt/handai/handai/oauth.py \
 	opt/handai/handai/music.py \
@@ -330,6 +331,12 @@ grep -q 'def download_voice_model' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &
 	grep -q 'VERIFYING CHECKSUM' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	grep -q 'VOICE MODEL INSTALLED' "$TMP/rootfs/opt/handai/handai/audio.py" || {
 	echo "voice-model download progress or completion message is missing" >&2
+	exit 1
+}
+grep -q 'def software_update' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'VERIFYING SHA-256' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q '/data/handai/updates' "$TMP/rootfs/usr/bin/handai" || {
+	echo "versioned application updater or launcher fallback is missing" >&2
 	exit 1
 }
 grep -q 'CODEX VOICE CONTROL' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&

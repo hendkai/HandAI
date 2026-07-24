@@ -88,6 +88,7 @@ docs/SKILLS.md         Zentraler Skills-Hub: Install aus dem Internet, Tool-Adap
 docs/PHONE_KEYBOARD.md Tailscale-Login + sichere Handy-Tastatur per QR-Pairing
 docs/VOICE_INPUT.md    Mikrofon-, Bluetooth- und Sprachmodell-Einrichtung
 docs/CHIPTUNE_ALBUM.md Kuratierte Menue- und Provider-Soundtrack-Auswahl
+docs/UPDATES.md        GitHub-Updates, Prüfsummen, Rollback und Grenzen
 ```
 
 ## Steuerung — alles mit den Handheld-Tasten?
@@ -202,6 +203,11 @@ python -m handai --ui pixel
   verwendete Workspace steht beim nächsten Start als **Continue** ganz oben.
 - ✅ **Geführter Erststart + Sicherheit**: WLAN, Tailscale, Remoteziel und OAuth;
   optional PIN-verschlüsselter Credential-Store und einmalige QR-Handy-Kopplung.
+- ✅ **Updates ohne erneutes Flashen**: **Settings → Software Update** lädt das
+  fertige Paket aus dem rollenden GitHub-Release, prüft Größe und SHA-256 und
+  aktiviert es atomar auf der Datenpartition. Die vorige Version bleibt für
+  Rollback und automatischen Startfehler-Fallback erhalten. Kernel, Bootloader
+  und Partitionslayout benötigen weiterhin ein vollständiges Image.
 
 ## Provider-CLI-Flags
 Die `command`/`oauth_profiles` in der Config sind gegen aktuelle CLI-Hilfen und

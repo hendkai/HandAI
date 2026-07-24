@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 
-from . import agent_install, audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux, voice_control
+from . import agent_install, audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux, updater, voice_control
 from .config import Config, config_path
 from .providers import Mode, Provider
 from .router import build_target
@@ -1760,8 +1760,9 @@ class PixelCockpit:
             return
 
     def settings(self):
-        act=self.pick("SETTINGS",["AUDIO / MIC TEST","MUSIC / CHIPTUNE ALBUM","REMOTE DEVICES","SYSTEM DIAGNOSTICS","HARDWARE ACCEPTANCE REPORT","SYSTEM POWER","SECURE CREDENTIALS WITH PIN","GAMEPAD CALIBRATION","RUN SETUP WIZARD","CHOOSE PIXEL SKIN","SYSTEM STATUS"],subtitle=f"ACTIVE SKIN: {self.ui.theme.label}")
-        if act=="AUDIO / MIC TEST":self.audio_settings()
+        act=self.pick("SETTINGS",["SOFTWARE UPDATE","AUDIO / MIC TEST","MUSIC / CHIPTUNE ALBUM","REMOTE DEVICES","SYSTEM DIAGNOSTICS","HARDWARE ACCEPTANCE REPORT","SYSTEM POWER","SECURE CREDENTIALS WITH PIN","GAMEPAD CALIBRATION","RUN SETUP WIZARD","CHOOSE PIXEL SKIN","SYSTEM STATUS"],subtitle=f"ACTIVE SKIN: {self.ui.theme.label}")
+        if act=="SOFTWARE UPDATE":self.software_update()
+        elif act=="AUDIO / MIC TEST":self.audio_settings()
         elif act=="MUSIC / CHIPTUNE ALBUM":self.music_settings()
         elif act=="REMOTE DEVICES": self.remote_devices()
         elif act=="SYSTEM DIAGNOSTICS":
@@ -1781,7 +1782,72 @@ class PixelCockpit:
         elif act=="CHOOSE PIXEL SKIN": self.choose_skin()
         elif act=="SYSTEM STATUS":
             battery=power.battery_state()
-            self.toast("SYSTEM STATUS",[power.battery_label(battery),f"POWER SENSOR: {battery.source or 'NOT FOUND'}",f"CONFIG: {config_path()}",f"STATE: {self.secrets.path}",network.status(),f"PROVIDERS: {len(self.cfg.providers)}  MODES: {len(self.cfg.modes)}",f"SKIN: {self.ui.theme.label}","GUI: SDL2 PIXEL / 640X480"])
+            self.toast("SYSTEM STATUS",[f"HANDAI: {updater.current_version()}",power.battery_label(battery),f"POWER SENSOR: {battery.source or 'NOT FOUND'}",f"CONFIG: {config_path()}",f"STATE: {self.secrets.path}",network.status(),f"PROVIDERS: {len(self.cfg.providers)}  MODES: {len(self.cfg.modes)}",f"SKIN: {self.ui.theme.label}","GUI: SDL2 PIXEL / 640X480"])
+
+    def software_update(self):
+        while True:
+            current=updater.current_version()
+            choice=self.pick("SOFTWARE UPDATE",[
+                "CHECK GITHUB FOR UPDATE",
+                "ROLL BACK TO PREVIOUS VERSION",
+                "BACK",
+            ],subtitle=f"INSTALLED: {current}")
+            if not choice or choice=="BACK":return
+            if choice=="ROLL BACK TO PREVIOUS VERSION":
+                if self.pick("CONFIRM ROLLBACK",["YES ROLL BACK","CANCEL"],
+                             subtitle="TAKES EFFECT AFTER RESTART")!="YES ROLL BACK":
+                    continue
+                ok,msg=updater.rollback();self.status=msg
+                self.toast("ROLLBACK READY" if ok else "ROLLBACK UNAVAILABLE",
+                           [msg,"RESTART HANDAI TO APPLY."] if ok else [msg])
+                continue
+            self.draw_busy("CHECKING GITHUB RELEASE")
+            try:update=updater.check()
+            except (OSError,ValueError,KeyError) as exc:
+                self.toast("UPDATE CHECK FAILED",[str(exc)]);continue
+            if update.version==current:
+                self.toast("HANDAI IS UP TO DATE",[f"VERSION: {current}"]);continue
+            details=[
+                f"INSTALLED: {current}",
+                f"AVAILABLE: {update.version}",
+                f"DOWNLOAD: {update.size/(1024*1024):.1f} MB",
+                update.notes or "CHECKSUM-VERIFIED APPLICATION UPDATE",
+                "KERNEL AND BOOTLOADER ARE NOT CHANGED.",
+            ]
+            if self.pick("UPDATE AVAILABLE",["DOWNLOAD AND INSTALL","CANCEL"],
+                         subtitle=f"{current} -> {update.version}")!="DOWNLOAD AND INSTALL":
+                continue
+
+            def progress(done:int,total:int,phase:str):
+                percent=max(0,min(100,round(100*done/max(1,total))))
+                u=self.ui;self.chrome("SOFTWARE UPDATE",phase.upper())
+                u.frame(52,143,536,54,u.CYAN,4)
+                width=round(520*percent/100)
+                if width:u.rect(60,151,width,38,
+                                u.GREEN if phase=="installed" else u.YELLOW)
+                u.text(260,162,f"{percent}%",
+                       u.BG if width>250 else u.INK,3,max_chars=8)
+                u.text(126,225,f"{done/(1024*1024):.1f} / {total/(1024*1024):.1f} MB",
+                       u.CYAN,2,max_chars=32)
+                label={"downloading":"DOWNLOADING UPDATE",
+                       "verifying":"VERIFYING SHA-256",
+                       "installed":"UPDATE INSTALLED"}.get(phase,phase.upper())
+                u.text(118,276,label,u.GREEN if phase=="installed" else u.YELLOW,
+                       3,max_chars=30)
+                self.footer("DO NOT POWER OFF");u.present()
+
+            ok,msg=updater.install(update,progress=progress);self.status=msg
+            if not ok:self.toast("UPDATE FAILED",[msg]);continue
+            action=self.pick("UPDATE INSTALLED",["RESTART NOW","LATER"],
+                             subtitle=f"{update.version} READY")
+            if action=="RESTART NOW":
+                caps=power.capabilities()
+                if caps["reboot"]:
+                    self.draw_busy("RESTARTING INTO UPDATE")
+                    power.execute("reboot")
+                else:
+                    self.toast("RESTART DEVICE TO APPLY",[msg])
+            return
 
     def system_power(self):
         caps=power.capabilities();labels=[]

@@ -1,5 +1,31 @@
 #!/bin/sh
-export PYTHONPATH=/opt/handai${PYTHONPATH:+:$PYTHONPATH}
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
-exec python3 -m handai "$@"
+UPDATE_ROOT=${HANDAI_UPDATE_ROOT:-/data/handai/updates}
+FACTORY=/opt/handai
+CURRENT=$UPDATE_ROOT/current
+PREVIOUS=$UPDATE_ROOT/previous
+
+APP=$FACTORY
+if [ -f "$CURRENT/handai/__main__.py" ]; then
+	APP=$CURRENT
+fi
+
+export PYTHONPATH=$APP${PYTHONPATH:+:$PYTHONPATH}
+python3 -m handai "$@"
+STATUS=$?
+
+# An update that cannot even start must not brick the cockpit. Swap back to
+# the last version and retry once; the immutable factory copy is the fallback.
+if [ "$STATUS" -ne 0 ] && [ "$APP" != "$FACTORY" ]; then
+	if [ -f "$PREVIOUS/handai/__main__.py" ]; then
+		ln -sfn "$(readlink -f "$PREVIOUS")" "$CURRENT"
+		APP=$CURRENT
+	else
+		rm -f "$CURRENT"
+		APP=$FACTORY
+	fi
+	export PYTHONPATH=$APP
+	exec python3 -m handai "$@"
+fi
+exit "$STATUS"

@@ -27,7 +27,7 @@ import zipfile
 
 from handai.config import Config
 from handai.network import Network, _psk_value, _wep_value, _wpa_string, detect_iface, parse_saved_networks, parse_scan_results
-from handai import agent_install, audio, bootdiag, demo, devices, diagnostics, hardware_report, music, network, oauth, power, preferences, skill_catalog, skills
+from handai import agent_install, audio, bootdiag, demo, devices, diagnostics, hardware_report, music, network, oauth, power, preferences, skill_catalog, skills, updater
 from handai.providers import Mode, OAuthProfile, Provider, parse_modes, parse_providers
 from handai.remote import _export_line
 from handai.router import _cd_expr, build_target, session_name
@@ -1672,6 +1672,69 @@ class TestPower(unittest.TestCase):
 
     def test_unknown_action_is_rejected(self):
         self.assertEqual(power.execute("explode"), (False, "unknown power action"))
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_manifest_requires_https_checksum_and_bounded_size(self):
+        payload=json.dumps({
+            "format":1,"version":"edge-abc123",
+            "package_url":"handai-update.tar.gz",
+            "sha256":"a"*64,"size":123,
+        }).encode()
+        update=updater.parse_manifest(
+            payload,"https://github.com/hendkai/HandAI/releases/download/edge/manifest.json"
+        )
+        self.assertEqual(update.version,"edge-abc123")
+        self.assertEqual(
+            update.package_url,
+            "https://github.com/hendkai/HandAI/releases/download/edge/handai-update.tar.gz",
+        )
+        bad=json.loads(payload)
+        bad["package_url"]="http://example.test/update.tar.gz"
+        with self.assertRaises(ValueError):
+            updater.parse_manifest(json.dumps(bad).encode())
+
+    def test_archive_rejects_path_traversal_and_links(self):
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream,mode="w:gz") as archive:
+            unsafe=tarfile.TarInfo("../escape")
+            unsafe.size=1
+            archive.addfile(unsafe,io.BytesIO(b"x"))
+        stream.seek(0)
+        with tarfile.open(fileobj=stream,mode="r:gz") as archive:
+            with self.assertRaises(ValueError):
+                updater._safe_members(archive)
+
+    def test_verified_update_is_staged_before_atomic_switch(self):
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream,mode="w:gz") as archive:
+            for name in ("handai/__main__.py","handai/pixelgui.py","handai/updater.py"):
+                data=b"# update\n"
+                item=tarfile.TarInfo(name);item.size=len(data);item.mode=0o644
+                archive.addfile(item,io.BytesIO(data))
+        package=stream.getvalue()
+        release=updater.Update(
+            "edge-test","https://example.test/update.tar.gz",
+            hashlib.sha256(package).hexdigest(),len(package),
+        )
+
+        class Response(io.BytesIO):
+            def __init__(self,data):
+                super().__init__(data);self.headers={"Content-Length":str(len(data))}
+            def __enter__(self):return self
+            def __exit__(self,*_args):self.close()
+
+        with tempfile.TemporaryDirectory() as d, \
+                patch.dict(os.environ,{"HANDAI_UPDATE_ROOT":d}), \
+                patch("handai.updater.urllib.request.urlopen",
+                      return_value=Response(package)), \
+                patch("handai.updater._switch_link") as switch:
+            ok,message=updater.install(release)
+            self.assertTrue(ok,message)
+            self.assertTrue((Path(d)/"releases"/"edge-test"/"handai"/"__main__.py").is_file())
+            switch.assert_called_once_with(
+                Path(d)/"current",Path(d)/"releases"/"edge-test"
+            )
 
 
 if __name__ == "__main__":
