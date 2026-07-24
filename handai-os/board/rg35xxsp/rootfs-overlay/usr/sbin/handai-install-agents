@@ -4,14 +4,62 @@
 set -u
 
 STATE_ROOT="${HANDAI_STATE:-/data/handai}"
+STATUS_FILE="$STATE_ROOT/agent-install.status"
 HOME="${HOME:-$STATE_ROOT/home}"
 NPM_PREFIX="$STATE_ROOT/npm"
+AGENT=all
+INSTALL_TIMEOUT="${HANDAI_INSTALL_TIMEOUT:-900}"
+if [ "${1:-}" = "--agent" ]; then
+	AGENT="${2:-all}"
+fi
+case "$AGENT" in
+	claude|codex|opencode|openclaw|hermes|all) ;;
+	*) echo "Unknown agent: $AGENT" >&2; exit 2 ;;
+esac
 export HOME
 export HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 export npm_config_prefix="$NPM_PREFIX"
 export npm_config_cache="${npm_config_cache:-$STATE_ROOT/npm-cache}"
+export npm_config_fetch_timeout="${npm_config_fetch_timeout:-60000}"
+export npm_config_fetch_retries="${npm_config_fetch_retries:-2}"
+export npm_config_audit=false
+export npm_config_fund=false
+export npm_config_update_notifier=false
 export PATH="$NPM_PREFIX/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
 mkdir -p "$NPM_PREFIX" "$npm_config_cache" "$HOME/.local/bin" "$HERMES_HOME"
+echo "RUNNING|$AGENT" > "$STATUS_FILE"
+
+finish()
+{
+	rc=$?
+	trap - EXIT
+	echo "DONE|$rc|$AGENT" > "$STATUS_FILE"
+	exit "$rc"
+}
+trap finish EXIT
+
+# BusyBox in the device image has no timeout applet. Keep every network
+# installer bounded with a small watchdog so a dead registry cannot freeze
+# installation forever.
+run_limited()
+{
+	seconds=$1
+	shift
+	"$@" &
+	command_pid=$!
+	(
+		sleep "$seconds"
+		kill -TERM "$command_pid" 2>/dev/null || exit 0
+		sleep 5
+		kill -KILL "$command_pid" 2>/dev/null || true
+	) &
+	watchdog_pid=$!
+	wait "$command_pid"
+	rc=$?
+	kill "$watchdog_pid" 2>/dev/null || true
+	wait "$watchdog_pid" 2>/dev/null || true
+	return "$rc"
+}
 
 if ! command -v npm >/dev/null 2>&1; then
 	echo "npm is not installed - this is a remote-first image."
@@ -19,27 +67,31 @@ if ! command -v npm >/dev/null 2>&1; then
 	exit 1
 fi
 
-echo "Installing local agent CLIs (requires network)..."
+echo "Installing $AGENT (requires network, max ${INSTALL_TIMEOUT}s per step)..."
 failures=0
 for spec in \
-	"Claude Code|@anthropic-ai/claude-code" \
-	"Codex CLI|@openai/codex" \
-	"OpenCode|opencode-ai"; do
-	label=${spec%%|*}
-	package=${spec#*|}
+	"claude|Claude Code|@anthropic-ai/claude-code" \
+	"codex|Codex CLI|@openai/codex" \
+	"opencode|OpenCode|opencode-ai"; do
+	id=${spec%%|*}
+	rest=${spec#*|}
+	label=${rest%%|*}
+	package=${rest#*|}
+	[ "$AGENT" = all ] || [ "$AGENT" = "$id" ] || continue
 	echo
 	echo "Installing $label..."
-	npm install -g "$package" || {
+	run_limited "$INSTALL_TIMEOUT" npm install -g "$package" || {
 		echo "Warning: $label install failed; remote use remains available." >&2
 		failures=$((failures + 1))
 	}
 done
 
 # Current OpenClaw supports Node 22.22.3+, 24.15+ or 25.9+.
+if [ "$AGENT" = all ] || [ "$AGENT" = openclaw ]; then
 if node -e 'v=process.versions.node.split(".").map(Number); ok=(v[0]===22&&(v[1]>22||(v[1]===22&&v[2]>=3)))||(v[0]===24&&(v[1]>15||(v[1]===15&&v[2]>=0)))||(v[0]===25&&(v[1]>9||(v[1]===9&&v[2]>=0)))||v[0]>25; process.exit(ok?0:1)' ; then
 	echo
 	echo "Installing OpenClaw..."
-	npm install -g openclaw@latest || {
+	run_limited "$INSTALL_TIMEOUT" npm install -g openclaw@latest || {
 		echo "Warning: OpenClaw install failed; remote use remains available." >&2
 		failures=$((failures + 1))
 	}
@@ -47,16 +99,18 @@ else
 	echo "Skipping local OpenClaw: Node 22.22.3+, 24.15+ or 25.9+ is required."
 	failures=$((failures + 1))
 fi
+fi
 
-if ! command -v hermes >/dev/null 2>&1; then
+if { [ "$AGENT" = all ] || [ "$AGENT" = hermes ]; } && ! command -v hermes >/dev/null 2>&1; then
 	echo
 	echo "Installing Hermes Agent from the official installer..."
 	hermes_installer=/tmp/hermes-install.$$.sh
 	if command -v git >/dev/null 2>&1 &&
 		command -v xz >/dev/null 2>&1 &&
 		curl --fail --silent --show-error --location \
+			--connect-timeout 15 --max-time 120 \
 			https://hermes-agent.nousresearch.com/install.sh -o "$hermes_installer"; then
-		bash "$hermes_installer" --skip-setup --skip-browser --non-interactive \
+		run_limited "$INSTALL_TIMEOUT" bash "$hermes_installer" --skip-setup --skip-browser --non-interactive \
 			--dir "$HERMES_HOME/hermes-agent" \
 			--hermes-home "$HERMES_HOME" || {
 			echo "Warning: Hermes install failed; remote use remains available." >&2
@@ -80,4 +134,7 @@ for command_name in claude codex opencode openclaw hermes; do
 done
 echo "Log in per provider from Providers / Login."
 [ "$found" -gt 0 ] || exit 1
-[ "$failures" -eq 0 ] || echo "Some local agents failed; their remote modes are still usable."
+if [ "$failures" -ne 0 ]; then
+	echo "Some local agents failed; their remote modes are still usable."
+	exit 1
+fi

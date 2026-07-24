@@ -26,7 +26,7 @@ import zipfile
 
 from handai.config import Config
 from handai.network import Network, _psk_value, _wep_value, _wpa_string, detect_iface, parse_saved_networks, parse_scan_results
-from handai import audio, bootdiag, demo, devices, diagnostics, hardware_report, music, network, oauth, power, preferences, skill_catalog, skills
+from handai import agent_install, audio, bootdiag, demo, devices, diagnostics, hardware_report, music, network, oauth, power, preferences, skill_catalog, skills
 from handai.providers import Mode, OAuthProfile, Provider, parse_modes, parse_providers
 from handai.remote import _export_line
 from handai.router import _cd_expr, build_target, session_name
@@ -46,6 +46,50 @@ def _hermes():
     return Provider(id="hermes", label="Hermes", command=["hermes", "agent"],
                     auth="token-env", token_env="HERMES_API_KEY",
                     allowed_modes=["devbox"])
+
+
+class TestAgentInstaller(unittest.TestCase):
+    def test_background_start_records_pid_and_does_not_wait(self):
+        class Process:
+            pid = 4321
+
+        with tempfile.TemporaryDirectory() as state:
+            helper = Path(state) / "handai-install-agents"
+            helper.touch()
+            with (
+                patch.dict(os.environ, {"HANDAI_STATE": state}),
+                patch("handai.agent_install.active", return_value=False),
+                patch("handai.agent_install.subprocess.Popen", return_value=Process()) as popen,
+            ):
+                ok, message = agent_install.start("codex", str(helper))
+                self.assertTrue(ok)
+                self.assertIn("BACKGROUND", message)
+                self.assertEqual(Path(state, "agent-install.pid").read_text().strip(), "4321")
+                self.assertEqual(
+                    popen.call_args.args[0],
+                    ["sh", str(helper), "--agent", "codex"],
+                )
+
+    def test_duplicate_start_is_rejected(self):
+        with tempfile.TemporaryDirectory() as state, patch.dict(
+            os.environ, {"HANDAI_STATE": state}
+        ), patch("handai.agent_install.active", return_value=True):
+            ok, message = agent_install.start("all", __file__)
+            self.assertFalse(ok)
+            self.assertIn("ALREADY RUNNING", message)
+
+    def test_status_and_log_tail_are_readable(self):
+        with tempfile.TemporaryDirectory() as state, patch.dict(
+            os.environ, {"HANDAI_STATE": state}
+        ), patch("handai.agent_install.active", return_value=False):
+            Path(state, "agent-install.status").write_text(
+                "DONE|1|hermes\n", encoding="utf-8"
+            )
+            Path(state, "agent-install.log").write_text(
+                "one\ntwo\nthree\n", encoding="utf-8"
+            )
+            self.assertIn("FAILED", agent_install.status())
+            self.assertEqual(agent_install.tail(2), ["two", "three"])
 
 
 class TestFramebufferBootDiagnostic(unittest.TestCase):

@@ -316,6 +316,13 @@ grep -q -- '--skip-setup --skip-browser --non-interactive' \
 	echo "Hermes local install is not configured for unattended handheld use" >&2
 	exit 1
 }
+grep -q 'run_limited' "$TMP/rootfs/usr/sbin/handai-install-agents" &&
+	grep -q -- '--agent' "$TMP/rootfs/usr/sbin/handai-install-agents" &&
+	grep -q 'INSTALL STARTED IN BACKGROUND' \
+		"$TMP/rootfs/opt/handai/handai/agent_install.py" || {
+	echo "non-blocking local-agent installer is missing" >&2
+	exit 1
+}
 "$READELF" -n "$TMP/rootfs/bin/busybox" | grep -q 'OS: Linux, ABI: 4\.9\.0' || {
 	echo "userland ABI does not match the RG35XXSP Linux 4.9 kernel" >&2
 	exit 1

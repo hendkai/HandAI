@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-from . import network, power, remote, skills, tmux
+from . import agent_install, network, power, remote, skills, tmux
 from .config import Config, config_path
 from .osk import prompt
 from .providers import Mode, Provider
@@ -403,12 +403,29 @@ class Cockpit:
     # -- install local agent CLIs (full image) -------------------------------
     def _install_agents(self, stdscr):
         helper = "/usr/sbin/handai-install-agents"
-        import os
         if not os.path.exists(helper):
             self._toast(stdscr, "installer only present on the device image")
             return
-        self._interactive(stdscr, ["sh", helper])
-        self.status = "ran local agent installer"
+        choices = {
+            "Claude Code": "claude",
+            "Codex CLI": "codex",
+            "OpenCode": "opencode",
+            "OpenClaw": "openclaw",
+            "Hermes": "hermes",
+            "ALL (long)": "all",
+        }
+        rows = [*choices, "View status / log"]
+        choice = self._pick(
+            stdscr, f"Local agents - {agent_install.status()}", rows, lambda x: x
+        )
+        if choice == "View status / log":
+            self._show_lines(
+                stdscr, agent_install.status(), agent_install.tail(16)
+            )
+            return
+        if choice:
+            _, self.status = agent_install.start(choices[choice], helper)
+            self._toast(stdscr, self.status)
 
     # -- settings screen -----------------------------------------------------
     def _settings(self, stdscr):

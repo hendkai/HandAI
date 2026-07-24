@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 
-from . import audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux
+from . import agent_install, audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux
 from .config import Config, config_path
 from .providers import Mode, Provider
 from .router import build_target
@@ -1744,8 +1744,33 @@ class PixelCockpit:
 
     def install_agents(self):
         helper="/usr/sbin/handai-install-agents"
-        if not os.path.exists(helper):self.toast("INSTALLER ONLY PRESENT ON DEVICE IMAGE");return
-        self.interactive(["sh",helper]);self.status="RAN LOCAL AGENT INSTALLER"
+        if not os.path.exists(helper):
+            self.toast("INSTALLER ONLY PRESENT ON DEVICE IMAGE");return
+        labels={
+            "INSTALL CLAUDE CODE":"claude",
+            "INSTALL CODEX CLI":"codex",
+            "INSTALL OPENCODE":"opencode",
+            "INSTALL OPENCLAW":"openclaw",
+            "INSTALL HERMES":"hermes",
+            "INSTALL ALL (LONG)":"all",
+        }
+        while True:
+            current=agent_install.status()
+            choice=self.pick(
+                "LOCAL AGENT INSTALLER",
+                [*labels, "VIEW INSTALL STATUS / LOG", "BACK"],
+                subtitle=current,
+            )
+            if not choice or choice=="BACK":return
+            if choice=="VIEW INSTALL STATUS / LOG":
+                self.toast(agent_install.status(),agent_install.tail())
+                continue
+            ok,message=agent_install.start(labels[choice],helper)
+            self.status=message
+            details=(["THE GUI REMAINS USABLE WHILE IT DOWNLOADS.",
+                      "OPEN THIS MENU AGAIN TO VIEW THE LOG."]
+                     if ok else agent_install.tail(7))
+            self.toast(message,details)
 
 
 def publish_gui_ready(
