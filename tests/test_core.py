@@ -33,7 +33,7 @@ from handai.router import _cd_expr, build_target, session_name
 from handai.secrets import SecretStore
 from handai import remote, tmux
 from handai import phone, tailscale
-from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PixelCockpit, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT
+from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PixelCockpit, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT, _LOWER_FONT
 
 
 def _claude():
@@ -192,6 +192,13 @@ class TestPixelGuiPure(unittest.TestCase):
         for char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /._-:@#+[]()!?":
             self.assertIn(char, _FONT)
         self.assertTrue(all(len(glyph) == 7 for glyph in _FONT.values()))
+
+    def test_lowercase_keyboard_has_distinct_complete_pixel_glyphs(self):
+        self.assertEqual(set(_LOWER_FONT),set(string.ascii_lowercase))
+        self.assertTrue(all(len(glyph)==7 for glyph in _LOWER_FONT.values()))
+        self.assertTrue(all(len(row)==5 for glyph in _LOWER_FONT.values() for row in glyph))
+        self.assertTrue(all(_LOWER_FONT[ch]!=_FONT[ch.upper()]
+                            for ch in string.ascii_lowercase))
 
     def test_osk_can_enter_all_printable_ascii_credentials(self):
         self.assertEqual(set(OSK_CHARS),set(string.ascii_letters+string.digits+" "+string.punctuation))

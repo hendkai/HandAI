@@ -309,8 +309,9 @@ def save_theme(theme:Theme,path:Path|None=None) -> None:
     tmp.write_text(json.dumps({"theme":theme.id},indent=2)+"\n","utf-8")
     tmp.replace(target)
 
-# Compact 5x7 font. Lowercase is intentionally rendered as uppercase: that is
-# both readable at handheld distance and gives the UI its console-pixel look.
+# Compact 5x7 UI font. Normal chrome keeps the console-style uppercase
+# rendering; the on-screen keyboard can opt into the visibly distinct
+# lowercase glyphs below.
 _FONT = {
  " ":("00000",)*7,"A":("01110","10001","10001","11111","10001","10001","10001"),
  "B":("11110","10001","10001","11110","10001","10001","11110"),"C":("01111","10000","10000","10000","10000","10000","01111"),
@@ -347,6 +348,35 @@ _FONT = {
  "}":("01000","00100","00100","00010","00100","00100","01000"),"~":("00000","00000","01001","10110","00000","00000","00000"),
  "%":("11001","11010","00100","00100","01000","10110","00110"),
  "<":("00010","00100","01000","10000","01000","00100","00010"),">":("01000","00100","00010","00001","00010","00100","01000"),
+}
+
+_LOWER_FONT = {
+ "a":("00000","00000","01110","00001","01111","10001","01111"),
+ "b":("10000","10000","10110","11001","10001","10001","11110"),
+ "c":("00000","00000","01110","10001","10000","10001","01110"),
+ "d":("00001","00001","01101","10011","10001","10001","01111"),
+ "e":("00000","00000","01110","10001","11111","10000","01110"),
+ "f":("00110","01001","01000","11100","01000","01000","01000"),
+ "g":("00000","01111","10001","01111","00001","10001","01110"),
+ "h":("10000","10000","10110","11001","10001","10001","10001"),
+ "i":("00100","00000","01100","00100","00100","00100","01110"),
+ "j":("00010","00000","00110","00010","00010","10010","01100"),
+ "k":("10000","10000","10010","10100","11000","10100","10010"),
+ "l":("01100","00100","00100","00100","00100","00100","01110"),
+ "m":("00000","00000","11010","10101","10101","10101","10101"),
+ "n":("00000","00000","10110","11001","10001","10001","10001"),
+ "o":("00000","00000","01110","10001","10001","10001","01110"),
+ "p":("00000","11110","10001","11110","10000","10000","10000"),
+ "q":("00000","01101","10011","01111","00001","00001","00001"),
+ "r":("00000","00000","10110","11001","10000","10000","10000"),
+ "s":("00000","00000","01111","10000","01110","00001","11110"),
+ "t":("01000","01000","11100","01000","01000","01001","00110"),
+ "u":("00000","00000","10001","10001","10001","10011","01101"),
+ "v":("00000","00000","10001","10001","10001","01010","00100"),
+ "w":("00000","00000","10001","10001","10101","10101","01010"),
+ "x":("00000","00000","10001","01010","00100","01010","10001"),
+ "y":("00000","10001","10001","01111","00001","10001","01110"),
+ "z":("00000","00000","11111","00010","00100","01000","11111"),
 }
 
 class Rect(ctypes.Structure):
@@ -443,10 +473,11 @@ class SDL:
         self.color(c); r=Rect(x,y,w,h); self.s.SDL_RenderFillRect(self.renderer,ctypes.byref(r))
     def frame(self,x,y,w,h,c,th=3):
         self.rect(x,y,w,th,c); self.rect(x,y+h-th,w,th,c); self.rect(x,y,th,h,c); self.rect(x+w-th,y,th,h,c)
-    def text(self,x,y,value,c=None,scale=2,max_chars=None):
+    def text(self,x,y,value,c=None,scale=2,max_chars=None,case_sensitive=False):
         c=c or self.INK; value=str(value); value=value[:max_chars] if max_chars else value
         for ch in value:
-            glyph=_FONT.get(ch.upper(),_FONT["?"])
+            glyph=_LOWER_FONT.get(ch) if case_sensitive else None
+            glyph=glyph or _FONT.get(ch.upper(),_FONT["?"])
             for gy,row in enumerate(glyph):
                 for gx,bit in enumerate(row):
                     if bit=="1": self.rect(x+gx*scale,y+gy*scale,scale,scale,c)
@@ -687,7 +718,8 @@ class PixelCockpit:
                 label="SP" if ch==" " else target_case if ch=="CASE" else ch
                 scale=1 if ch in (" ","CASE") else 2
                 self.ui.text(x+(9 if ch in (" ","CASE") else 10),y+10,label,
-                             self.ui.BG if i==pos else self.ui.INK,scale)
+                             self.ui.BG if i==pos else self.ui.INK,scale,
+                             case_sensitive=(len(ch)==1 and ch.isalpha()))
             self.footer("A TYPE / [UP-LOW] CASE   B DELETE   START DONE   SELECT CANCEL"); self.ui.present(); e=self.ui.event()
             if e=="left": pos=(pos-1)%len(chars)
             elif e=="right": pos=(pos+1)%len(chars)

@@ -193,7 +193,10 @@ grep -q 'def battery_state' "$TMP/rootfs/opt/handai/handai/power.py" &&
 	exit 1
 }
 grep -Fq 'return ["CASE"]' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
-	grep -Fq 'CURRENT: {current_case}' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	grep -Fq 'CURRENT: {current_case}' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -Fq '_LOWER_FONT = {' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -Fq 'case_sensitive=(len(ch)==1 and ch.isalpha())' \
+		"$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
 	echo "case-sensitive on-screen keyboard switching is missing" >&2
 	exit 1
 }
