@@ -598,6 +598,9 @@ class PixelCockpit:
         else:return
         ok,msg=audio.set_volume("output",percent,muted,sink=sink)
         self.status=msg if ok else f"VOLUME FAILED: {msg}"
+        if ok:self.music.output_configured()
+        if ok and action in ("volume_up","volume_down"):
+            data=preferences.load();data["output_volume"]=percent;preferences.save(data)
         u=self.ui;color=u.PINK if muted or not ok else u.GREEN
         if hasattr(u,"restore_frame"):u.restore_frame()
         u.rect(198,76,244,62,u.PANEL2);u.frame(198,76,244,62,color,3)
@@ -614,8 +617,9 @@ class PixelCockpit:
         u.text(64,12,"HANDAI",u.INK,3); u.text(64,38,"PIXEL COCKPIT",u.CYAN,1)
         # The battery belongs to a stable screen location, not among page
         # titles.  Keep it pinned to the top-right corner on every chrome page.
+        self.draw_wifi(466,16)
         self.draw_battery(548,16)
-        short=title[:18]; u.text(322,20,short,u.YELLOW,2,max_chars=18)
+        short=title[:17]; u.text(250,20,short,u.YELLOW,2,max_chars=17)
         if subtitle: u.text(22,72,subtitle,u.MUTED,1,max_chars=96)
 
     def draw_battery(self,x:int=236,y:int=18):
@@ -631,6 +635,14 @@ class PixelCockpit:
         prefix="+" if state.status.casefold()=="charging" else "=" if state.status.casefold()=="full" else ""
         label=f"{prefix}{percent}%" if percent is not None else "--%"
         u.text(x+38,y+4,label,color,1,max_chars=8)
+
+    def draw_wifi(self,x:int=466,y:int=16):
+        u=self.ui;label,connected=network.link_badge()
+        color=u.GREEN if connected else u.PINK
+        u.text(x,y+4,label,color,1,max_chars=8)
+        for index,height in enumerate((4,8,12)):
+            bar_color=color if connected else u.MUTED
+            u.rect(x+58+index*5,y+15-height,3,height,bar_color)
 
     def draw_provider_mark(self,brand:ProviderBrand,x:int,y:int,size:int=92):
         """Draw a chunky original pixel interpretation of the provider identity."""
@@ -668,6 +680,7 @@ class PixelCockpit:
             u=self.ui;u.clear();u.rect(0,0,640,480,brand.deep)
             # oversize pixel bands make the entire screen feel provider-owned.
             for i in range(0,640,32):u.rect(i,0,16,7,brand.accent)
+            self.draw_wifi(466,16)
             self.draw_battery(548,16)
             self.draw_provider_mark(brand,34,42,126)
             word=brand.wordmark[:15];scale=5 if len(word)<=9 else 4
@@ -1499,6 +1512,17 @@ class PixelCockpit:
         self.draw_busy(f"REQUESTING {action}");ok,msg=power.execute(key)
         if not ok:self.toast(f"POWER ACTION FAILED: {msg}")
 
+    def shutdown(self):
+        if self.pick(
+            "CONFIRM SHUTDOWN",
+            ["YES SHUT DOWN","CANCEL"],
+            subtitle="FILESYSTEMS ARE SYNCED - REMOTE SESSIONS KEEP RUNNING",
+        )!="YES SHUT DOWN":
+            return
+        self.draw_busy("SHUTTING DOWN")
+        ok,msg=power.execute("shutdown")
+        if not ok:self.toast(f"SHUTDOWN FAILED: {msg}")
+
     def secure_credentials(self):
         pin=self.prompt("NEW BOOT PIN","",True)
         if pin is None:return
@@ -1706,6 +1730,9 @@ class PixelCockpit:
                 return
 
     def run(self):
+        # Start the menu theme before onboarding/PIN prompts. The music worker
+        # keeps retrying the boot-time audio route until it becomes available.
+        self.music.play("main")
         self.unlock_credentials()
         # Kiosk/development deep-links intentionally bypass onboarding so a
         # single provider screen can be exercised in automated GUI tests.
@@ -1713,7 +1740,6 @@ class PixelCockpit:
         direct_oauth=os.environ.pop("HANDAI_OAUTH_HOME","")
         if not direct and not direct_oauth:
             self.first_run()
-        self.music.play("main")
         if direct:
             provider=next((p for p in self.cfg.providers if p.id==direct),None)
             if provider:self.provider_hub(provider)
@@ -1723,7 +1749,7 @@ class PixelCockpit:
         if os.environ.pop("HANDAI_VOICE_HOME","")=="1":self.voice_input()
         if os.environ.pop("HANDAI_AUDIO_HOME","")=="1":self.audio_settings()
         if os.environ.pop("HANDAI_MUSIC_HOME","")=="1":self.music_settings()
-        menu=[("DEMO MODE",self.demo_mode),("NEW SESSION",self.new_session),("ACTIVE SESSIONS",self.sessions),("PROVIDERS / LOGIN",self.providers),("SKILLS HUB",self.skill_screen),("NETWORK",self.network),("VOICE INPUT",self.voice_input),("PHONE KEYBOARD",self.phone_keyboard),("INSTALL LOCAL AGENTS",self.install_agents),("SETTINGS",self.settings),("QUIT",None)]
+        menu=[("DEMO MODE",self.demo_mode),("NEW SESSION",self.new_session),("ACTIVE SESSIONS",self.sessions),("PROVIDERS / LOGIN",self.providers),("SKILLS HUB",self.skill_screen),("NETWORK",self.network),("VOICE INPUT",self.voice_input),("PHONE KEYBOARD",self.phone_keyboard),("INSTALL LOCAL AGENTS",self.install_agents),("SETTINGS",self.settings),("SHUTDOWN",self.shutdown)]
         idx=0
         while True:
             self.chrome("HOME",self.status)
@@ -1731,16 +1757,15 @@ class PixelCockpit:
                 col=i%2;row=i//2;x=20+col*305;y=82+row*58;sel=i==idx
                 self.ui.rect(x,y,295,46,self.ui.PANEL2 if sel else self.ui.PANEL);self.ui.frame(x,y,295,46,self.ui.CYAN if sel else self.ui.PANEL2,3)
                 self.ui.text(x+18,y+16,label,self.ui.YELLOW if sel else self.ui.INK,2,max_chars=21)
-            self.footer("D-PAD MOVE   A SELECT   B / Q QUIT");self.ui.present();e=self.ui.event()
+            self.footer("D-PAD MOVE   A SELECT   SHUTDOWN POWERS OFF");self.ui.present();e=self.ui.event()
             if e=="left":idx=(idx-1)%len(menu)
             elif e=="right":idx=(idx+1)%len(menu)
             elif e=="up":idx=(idx-2)%len(menu)
             elif e=="down":idx=(idx+2)%len(menu)
             elif e in ("a","done"):
                 fn=menu[idx][1]
-                if fn is None:return
                 fn()
-            elif e in ("b","cancel","quit"):return
+            elif e=="quit":return
 
     def install_agents(self):
         helper="/usr/sbin/handai-install-agents"

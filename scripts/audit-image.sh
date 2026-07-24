@@ -189,8 +189,16 @@ grep -q 'GUI_READY' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
 	exit 1
 }
 grep -q 'def battery_state' "$TMP/rootfs/opt/handai/handai/power.py" &&
-	grep -q 'self.draw_battery' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
-	echo "live GUI battery status is missing" >&2
+	grep -q 'self.draw_battery' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'self.draw_wifi' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'def link_badge' "$TMP/rootfs/opt/handai/handai/network.py" || {
+	echo "live GUI battery or Wi-Fi status is missing" >&2
+	exit 1
+}
+grep -q 'self.music.play("main")' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'def _prepare_output' "$TMP/rootfs/opt/handai/handai/music.py" &&
+	grep -q '"SHUTDOWN",self.shutdown' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	echo "startup music or handheld shutdown action is missing" >&2
 	exit 1
 }
 grep -Fq 'return ["CASE"]' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&

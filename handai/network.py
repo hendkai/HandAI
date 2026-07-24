@@ -70,6 +70,24 @@ def current_iface() -> str:
     return _iface()
 
 
+def link_badge(root: Path = Path("/sys/class/net")) -> tuple[str, bool]:
+    """Fast, non-blocking Wi-Fi state for the permanent GUI status bar."""
+    iface = _iface()
+    base = root / iface
+    if not base.exists():
+        return "WIFI --", False
+    try:
+        carrier = (base / "carrier").read_text("ascii").strip()
+    except OSError:
+        carrier = ""
+    try:
+        state = (base / "operstate").read_text("ascii").strip().casefold()
+    except OSError:
+        state = ""
+    connected = carrier == "1" or state == "up"
+    return ("WIFI ON" if connected else "WIFI OFF"), connected
+
+
 def available() -> bool:
     return shutil.which("wpa_cli") is not None
 

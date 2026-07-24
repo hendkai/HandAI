@@ -11,6 +11,7 @@ import shutil
 import struct
 import subprocess
 import threading
+import time
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,6 +128,7 @@ class MusicPlayer:
         self._closed = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._output_ready = False
 
     @property
     def theme(self) -> str | None:
@@ -141,6 +143,10 @@ class MusicPlayer:
 
     def refresh(self) -> None:
         self._wake.set()
+
+    def output_configured(self) -> None:
+        """Stop startup routing retries after the user changes output controls."""
+        self._output_ready = True
 
     def pause(self) -> None:
         self._suspended = True
@@ -160,6 +166,18 @@ class MusicPlayer:
         if self._thread:
             self._thread.join(timeout=2)
 
+    def _prepare_output(self) -> None:
+        """Unmute the persisted output once the boot-time audio stack appears."""
+        sink = audio.selected_sink()
+        saved = preferences.load().get("output_volume", 65)
+        try:
+            level = max(5, min(100, int(saved)))
+        except (TypeError, ValueError):
+            level = 65
+        ok, _ = audio.set_volume("output", level, False, sink=sink)
+        if ok:
+            self._output_ready = True
+
     def _run(self) -> None:
         while not self._closed.is_set():
             self._wake.clear()
@@ -176,6 +194,8 @@ class MusicPlayer:
             if not argv:
                 self._wake.wait(2)
                 continue
+            if not self._output_ready:
+                self._prepare_output()
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             try:
                 log_path=audio.state_dir().parent/"audio.log"
@@ -193,8 +213,11 @@ class MusicPlayer:
                 continue
             with self._lock:
                 self._process = process
+            last_output_attempt = time.monotonic()
             while process.poll() is None and not self._closed.is_set() and not self._wake.wait(0.15):
-                pass
+                if not self._output_ready and time.monotonic() - last_output_attempt >= 1:
+                    self._prepare_output()
+                    last_output_attempt = time.monotonic()
             if process.poll() is None:
                 process.terminate()
                 try:

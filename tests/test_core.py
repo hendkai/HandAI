@@ -410,10 +410,13 @@ class TestNativeOAuth(unittest.TestCase):
             def present(self,*args,**kwargs):calls.append(("present",(args,kwargs)))
         cockpit=object.__new__(PixelCockpit)
         cockpit.ui=FakeUI();cockpit.status=""
+        cockpit.music=types.SimpleNamespace(output_configured=lambda:None)
         with patch.object(audio,"selected_sink",return_value=None), \
                 patch.object(audio,"get_volume",
                              return_value=audio.VolumeState(45,False,"pipewire")), \
-                patch.object(audio,"set_volume",return_value=(True,"OUTPUT 50%")) as set_volume:
+                patch.object(audio,"set_volume",return_value=(True,"OUTPUT 50%")) as set_volume, \
+                patch.object(preferences,"load",return_value={}), \
+                patch.object(preferences,"save"):
             cockpit.handle_system_action("volume_up")
         set_volume.assert_called_once_with("output",50,False,sink=None)
         self.assertEqual(cockpit.status,"OUTPUT 50%")
@@ -446,8 +449,10 @@ class TestNativeOAuth(unittest.TestCase):
             def text(self,*_args,**_kwargs):pass
         cockpit=object.__new__(PixelCockpit)
         cockpit.ui=FakeUI()
-        with patch.object(PixelCockpit,"draw_battery") as draw_battery:
+        with patch.object(PixelCockpit,"draw_wifi") as draw_wifi, \
+                patch.object(PixelCockpit,"draw_battery") as draw_battery:
             cockpit.chrome("NETWORK")
+        draw_wifi.assert_called_once_with(466,16)
         draw_battery.assert_called_once_with(548,16)
 
     def test_provider_home_actions_follow_provider_capabilities(self):
@@ -903,6 +908,18 @@ class TestRemoteExportLine(unittest.TestCase):
 
 
 class TestWifiScanParse(unittest.TestCase):
+    def test_fast_wifi_badge_uses_kernel_link_state(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            os.environ, {"HANDAI_WIFI_IFACE": "wlan9"}
+        ):
+            iface=Path(folder)/"wlan9";iface.mkdir()
+            (iface/"carrier").write_text("1\n",encoding="ascii")
+            (iface/"operstate").write_text("up\n",encoding="ascii")
+            self.assertEqual(network.link_badge(Path(folder)),("WIFI ON",True))
+            (iface/"carrier").write_text("0\n",encoding="ascii")
+            (iface/"operstate").write_text("down\n",encoding="ascii")
+            self.assertEqual(network.link_badge(Path(folder)),("WIFI OFF",False))
+
     SAMPLE = (
         "bssid / frequency / signal level / flags / ssid\n"
         "aa:bb:cc:00:00:01\t2412\t-45\t[WPA2-PSK-CCMP][ESS]\tHomeNet\n"
@@ -1167,6 +1184,16 @@ class TestCompose(unittest.TestCase):
 
 
 class TestVoiceInput(unittest.TestCase):
+    def test_music_startup_unmutes_persisted_output(self):
+        player=music.MusicPlayer()
+        sink=audio.AudioSink("plughw:0,0","H700","alsa")
+        with patch.object(music.audio,"selected_sink",return_value=sink), \
+                patch.object(music.preferences,"load",return_value={"output_volume":70}), \
+                patch.object(music.audio,"set_volume",return_value=(True,"OUTPUT 70%")) as set_volume:
+            player._prepare_output()
+        set_volume.assert_called_once_with("output",70,False,sink=sink)
+        self.assertTrue(player._output_ready)
+
     def test_pipewire_sources_parse_capture_nodes_only(self):
         raw=json.dumps([
             {"id":42,"info":{"props":{"media.class":"Audio/Source","node.name":"bluez_input.aa","node.description":"Sofa Headset"}}},
