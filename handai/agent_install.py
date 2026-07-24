@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -15,6 +17,35 @@ AGENTS = {
     "hermes": "HERMES",
     "all": "ALL LOCAL AGENTS",
 }
+
+COMMANDS = {
+    "claude": "claude",
+    "codex": "codex",
+    "opencode": "opencode",
+    "openclaw": "openclaw",
+    "hermes": "hermes",
+}
+
+
+@dataclass(frozen=True)
+class InstallProgress:
+    current: int
+    total: int
+    agent: str
+    phase: str
+
+    @property
+    def percent(self) -> int:
+        return max(0, min(100, round(100 * self.current / max(1, self.total))))
+
+
+def installed() -> dict[str, str]:
+    """Return locally usable agent commands and their resolved paths."""
+    return {
+        agent: path
+        for agent, command in COMMANDS.items()
+        if (path := shutil.which(command))
+    }
 
 
 def _state_root() -> Path:
@@ -70,6 +101,22 @@ def status() -> str:
     return value.replace("|", " ")[:80] or "NO INSTALLATION STARTED"
 
 
+def progress() -> InstallProgress | None:
+    """Read the stage-based progress emitted by the device installer."""
+    _, status_path, _ = paths()
+    try:
+        fields=status_path.read_text("utf-8").strip().split("|",4)
+    except OSError:
+        return None
+    if len(fields)!=5 or fields[0]!="PROGRESS":
+        return None
+    try:
+        current,total=int(fields[1]),int(fields[2])
+    except ValueError:
+        return None
+    return InstallProgress(current,max(1,total),fields[3],fields[4])
+
+
 def tail(lines: int = 8) -> list[str]:
     log_path, _, _ = paths()
     try:
@@ -82,6 +129,8 @@ def tail(lines: int = 8) -> list[str]:
 def start(agent: str, helper: str = "/usr/sbin/handai-install-agents") -> tuple[bool, str]:
     if agent not in AGENTS:
         return False, "UNKNOWN AGENT"
+    if agent != "all" and agent in installed():
+        return False, f"{AGENTS[agent]} IS ALREADY INSTALLED"
     if not Path(helper).exists():
         return False, "INSTALLER ONLY PRESENT ON DEVICE IMAGE"
     if active():

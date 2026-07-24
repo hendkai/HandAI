@@ -63,6 +63,11 @@ grep -q 'start= *10633216, size= *1048576' <<<"$PARTITIONS"
 echo ">> extracting HandAI SquashFS"
 "$MCOPY" -o -i "$IMAGE@@$BOOT_RESOURCE_OFFSET" ::boot/batocera "$TMP/handai.squashfs"
 "$UNSQUASHFS" -no-progress -d "$TMP/rootfs" "$TMP/handai.squashfs" >/dev/null
+REMOTE_VARIANT=0
+if grep -q 'HandAI OS (remote)' "$TMP/rootfs/etc/issue" 2>/dev/null; then
+	REMOTE_VARIANT=1
+	echo ">> detected remote-first image (local Node/agent runtimes are intentionally absent)"
+fi
 
 require_file() {
 	[ -e "$TMP/rootfs/$1" ] || { echo "missing from rootfs: /$1" >&2; exit 1; }
@@ -86,6 +91,7 @@ for path in \
 	opt/handai/handai/router.py \
 	opt/handai/handai/tmux.py \
 	opt/handai/handai/hermes_remote.py \
+	opt/handai/handai/voice_control.py \
 	usr/bin/handai \
 	usr/bin/handai-hardware-report \
 	usr/sbin/handai-install-agents \
@@ -101,11 +107,7 @@ for path in \
 	usr/bin/ssh \
 	usr/bin/ssh-keygen \
 	usr/bin/tmux \
-	usr/bin/node \
-	usr/bin/npm \
-	usr/bin/git \
-	usr/bin/rg \
-	usr/bin/xz \
+	usr/lib/locale/locale-archive \
 	sbin/sfdisk \
 	usr/sbin/partx \
 	usr/bin/flock \
@@ -148,6 +150,11 @@ for path in \
 	usr/lib/libGLESv2.so.2; do
 	require_file "$path"
 done
+if [ "$REMOTE_VARIANT" -eq 0 ]; then
+	for path in usr/bin/node usr/bin/npm usr/bin/git usr/bin/rg usr/bin/xz; do
+		require_file "$path"
+	done
+fi
 
 echo ">> checking diagnostic initramfs"
 mkdir -p "$TMP/android-boot" "$TMP/initramfs"
@@ -231,6 +238,13 @@ grep -Fq '["tmux", "-u", "new-session"' \
 	echo "locale-independent UTF-8 tmux mode is missing" >&2
 	exit 1
 }
+grep -q 'LC_ALL=en_US.UTF-8' "$TMP/rootfs/etc/init.d/S99handai" &&
+	grep -q 'LC_ALL=en_US.UTF-8' "$TMP/rootfs/usr/bin/handai" &&
+	grep -q 'LC_ALL=C.UTF-8 LANG=C.UTF-8' \
+		"$TMP/rootfs/opt/handai/handai/router.py" || {
+	echo "real UTF-8 locale wiring for local/remote tmux is missing" >&2
+	exit 1
+}
 grep -q 'class MediaKeyInput' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	grep -q '115: "volume_up"' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	grep -q 'handle_system_action' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
@@ -261,6 +275,69 @@ grep -q 'WIFI SCAN DIAGNOSTIC' "$TMP/rootfs/usr/sbin/handai-boot-log" || {
 }
 grep -q 'def pair_with_password' "$TMP/rootfs/opt/handai/handai/remote.py" || {
 	echo "keyboard-free SSH pairing is missing" >&2
+	exit 1
+}
+grep -q 'def discover_inventory' "$TMP/rootfs/opt/handai/handai/remote.py" &&
+	grep -q 'def choose_workspace' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'CONTINUE:.*LAST PROJECT' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'class PhoneSecretInput' "$TMP/rootfs/opt/handai/handai/phone.py" &&
+	grep -q 'def last_workspace' "$TMP/rootfs/opt/handai/handai/preferences.py" || {
+	echo "smart remote/project discovery or phone token input is missing" >&2
+	exit 1
+}
+grep -q 'def draw_remote_clients' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'REMOTE:.*label.*+' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'self.mark_remote_client(target)' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	echo "permanent remote-client status bar is missing" >&2
+	exit 1
+}
+grep -q 'def provider_readiness' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'NEW / READY' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'ONLY INSTALLED OR CONFIGURED PROVIDERS' \
+		"$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	echo "ready-to-use provider filtering is missing from New Session" >&2
+	exit 1
+}
+grep -q 'def installed' "$TMP/rootfs/opt/handai/handai/agent_install.py" &&
+	grep -q 'REINSTALLATION IS DISABLED' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'is already installed - skipping' \
+		"$TMP/rootfs/usr/sbin/handai-install-agents" || {
+	echo "installed-agent labels or reinstall protection are missing" >&2
+	exit 1
+}
+grep -q 'class InstallProgress' "$TMP/rootfs/opt/handai/handai/agent_install.py" &&
+	grep -q 'def agent_install_progress' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'PROGRESS|.*completed.*total' \
+		"$TMP/rootfs/usr/sbin/handai-install-agents" || {
+	echo "local-agent installation progress bar is missing" >&2
+	exit 1
+}
+grep -q 'A PHONE PASTE.*START HANDHELD INPUT' \
+	"$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'returned login code' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	echo "phone-assisted OAuth return-code input is missing" >&2
+	exit 1
+}
+grep -q 'def bluetooth_status' "$TMP/rootfs/opt/handai/handai/audio.py" &&
+	grep -q 'def scan_bluetooth' "$TMP/rootfs/opt/handai/handai/audio.py" &&
+	grep -q 'NO BLUETOOTH DEVICES' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'PAIRING MODE ON.*KEEP CLOSE' \
+		"$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	echo "beginner-friendly Bluetooth scan diagnostics are missing" >&2
+	exit 1
+}
+grep -q 'def download_voice_model' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'VERIFYING CHECKSUM' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'VOICE MODEL INSTALLED' "$TMP/rootfs/opt/handai/handai/audio.py" || {
+	echo "voice-model download progress or completion message is missing" >&2
+	exit 1
+}
+grep -q 'CODEX VOICE CONTROL' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'def execute_voice_action' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'HANDAI_ACTION' "$TMP/rootfs/opt/handai/handai/voice_control.py" &&
+	grep -q '"shutdown": "request shutdown' \
+		"$TMP/rootfs/opt/handai/handai/voice_control.py" || {
+	echo "bounded Codex voice control is missing" >&2
 	exit 1
 }
 grep -q 'OPENCLAW_GATEWAY_URL OPENCLAW_GATEWAY_TOKEN' \
@@ -317,27 +394,29 @@ grep -q 'rtk_hciattach -n -s 115200 ttyS1 rtk_h5' \
 	echo "RG35XXSP Bluetooth UART attach is missing" >&2
 	exit 1
 }
-grep -a -q '22\.22\.3' "$TMP/rootfs/usr/bin/node" || {
-	echo "Node runtime is too old for the current OpenClaw release" >&2
-	exit 1
-}
-grep -q 'npm_config_prefix=/data/handai/npm' \
-	"$TMP/rootfs/etc/init.d/S99handai" || {
-	echo "persistent local-agent install path is missing" >&2
-	exit 1
-}
-grep -q -- '--skip-setup --skip-browser --non-interactive' \
-	"$TMP/rootfs/usr/sbin/handai-install-agents" || {
-	echo "Hermes local install is not configured for unattended handheld use" >&2
-	exit 1
-}
-grep -q 'run_limited' "$TMP/rootfs/usr/sbin/handai-install-agents" &&
-	grep -q -- '--agent' "$TMP/rootfs/usr/sbin/handai-install-agents" &&
-	grep -q 'INSTALL STARTED IN BACKGROUND' \
-		"$TMP/rootfs/opt/handai/handai/agent_install.py" || {
-	echo "non-blocking local-agent installer is missing" >&2
-	exit 1
-}
+if [ "$REMOTE_VARIANT" -eq 0 ]; then
+	grep -a -q '22\.22\.3' "$TMP/rootfs/usr/bin/node" || {
+		echo "Node runtime is too old for the current OpenClaw release" >&2
+		exit 1
+	}
+	grep -q 'npm_config_prefix=/data/handai/npm' \
+		"$TMP/rootfs/etc/init.d/S99handai" || {
+		echo "persistent local-agent install path is missing" >&2
+		exit 1
+	}
+	grep -q -- '--skip-setup --skip-browser --non-interactive' \
+		"$TMP/rootfs/usr/sbin/handai-install-agents" || {
+		echo "Hermes local install is not configured for unattended handheld use" >&2
+		exit 1
+	}
+	grep -q 'run_limited' "$TMP/rootfs/usr/sbin/handai-install-agents" &&
+		grep -q -- '--agent' "$TMP/rootfs/usr/sbin/handai-install-agents" &&
+		grep -q 'INSTALL STARTED IN BACKGROUND' \
+			"$TMP/rootfs/opt/handai/handai/agent_install.py" || {
+		echo "non-blocking local-agent installer is missing" >&2
+		exit 1
+	}
+fi
 "$READELF" -n "$TMP/rootfs/bin/busybox" | grep -q 'OS: Linux, ABI: 4\.9\.0' || {
 	echo "userland ABI does not match the RG35XXSP Linux 4.9 kernel" >&2
 	exit 1

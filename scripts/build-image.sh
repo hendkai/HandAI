@@ -57,6 +57,13 @@ fi
 if [ ! -d "$BR" ]; then
 	git clone --depth 1 --branch "$BUILDROOT_REF" \
 		https://gitlab.com/buildroot.org/buildroot.git "$BR"
+else
+	ACTUAL_BUILDROOT_REF="$(git -C "$BR" describe --tags --exact-match 2>/dev/null || git -C "$BR" rev-parse --abbrev-ref HEAD)"
+	if [ "$ACTUAL_BUILDROOT_REF" != "$BUILDROOT_REF" ]; then
+		echo "Buildroot cache mismatch: requested $BUILDROOT_REF, found $ACTUAL_BUILDROOT_REF" >&2
+		echo "Use a clean BUILD_DIR (recommended) or remove the stale Buildroot checkout." >&2
+		exit 2
+	fi
 fi
 cd "$BR"
 PREVIOUS_HEADERS="$(

@@ -57,3 +57,15 @@ def save_button_map(mapping: dict[int, str], target: Path | None = None) -> None
     data = load(target)
     data["gamepad"] = {str(k): v for k, v in mapping.items()}
     save(data, target)
+
+
+def last_workspace(mode_id:str,target:Path|None=None) -> dict|None:
+    item=load(target).get("last_workspaces",{}).get(mode_id)
+    return item if isinstance(item,dict) and item.get("path") else None
+
+
+def save_last_workspace(mode_id:str,name:str,workspace_path:str,
+                        target:Path|None=None) -> None:
+    data=load(target);items=data.setdefault("last_workspaces",{})
+    items[mode_id]={"name":name,"path":workspace_path}
+    save(data,target)

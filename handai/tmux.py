@@ -7,6 +7,7 @@ exactly why a remote agent keeps running after you detach the handheld.
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 from dataclasses import dataclass
@@ -16,6 +17,17 @@ from .remote import ssh_argv
 from .router import Target
 
 _FMT = "#{session_name}\t#{session_windows}\t#{?session_attached,attached,detached}"
+
+
+def _utf8_env() -> dict[str,str]:
+    env=dict(os.environ)
+    env["LANG"]="en_US.UTF-8"
+    env["LC_ALL"]="en_US.UTF-8"
+    return env
+
+
+def _remote_utf8(command:str)->str:
+    return f"env LC_ALL=C.UTF-8 LANG=C.UTF-8 {command}"
 
 
 @dataclass(frozen=True)
@@ -52,7 +64,7 @@ def list_local(timeout: float = 3.0) -> list[SessionInfo]:
     try:
         r = subprocess.run(
             ["tmux", "-u", "list-sessions", "-F", _FMT],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, timeout=timeout,env=_utf8_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -64,7 +76,7 @@ def list_local(timeout: float = 3.0) -> list[SessionInfo]:
 def list_remote(host: str, timeout: float = 6.0) -> list[SessionInfo]:
     try:
         r = subprocess.run(
-            ssh_argv(host,f"tmux -u list-sessions -F '{_FMT}'",batch=True),
+            ssh_argv(host,_remote_utf8(f"tmux -u list-sessions -F '{_FMT}'"),batch=True),
             capture_output=True, text=True, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -90,11 +102,12 @@ def kill(session: SessionInfo, timeout: float = 6.0) -> bool:
     try:
         if session.host:
             r = subprocess.run(
-                ssh_argv(session.host," ".join(cmd),batch=True),
+                ssh_argv(session.host,_remote_utf8(" ".join(cmd)),batch=True),
                 capture_output=True, text=True, timeout=timeout,
             )
         else:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                               env=_utf8_env())
         return r.returncode == 0
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return False
@@ -104,13 +117,14 @@ def attach_argv(session: SessionInfo) -> list[str]:
     """argv that re-enters an existing session (used by the cockpit to exec)."""
     inner = ["tmux", "-u", "attach-session", "-t", session.name]
     if session.host:
-        return ssh_argv(session.host," ".join(inner),tty=True)
+        return ssh_argv(session.host,_remote_utf8(" ".join(inner)),tty=True)
     return inner
 
 
 def start_target(target: Target, timeout: float = 12.0) -> tuple[bool, str]:
     try:
-        result=subprocess.run(target.detached_argv,capture_output=True,text=True,timeout=timeout)
+        result=subprocess.run(target.detached_argv,capture_output=True,text=True,
+                              timeout=timeout,env=_utf8_env())
     except (OSError,subprocess.TimeoutExpired,ValueError) as exc:
         return False,str(exc)
     detail=(result.stderr or result.stdout).strip()
@@ -127,10 +141,11 @@ def capture(session: SessionInfo, lines: int = 14, timeout: float = 8.0) -> list
     try:
         if session.host:
             remote_command=" ".join(shlex.quote(item) for item in command)
-            result=subprocess.run(ssh_argv(session.host,remote_command,batch=True),
+            result=subprocess.run(ssh_argv(session.host,_remote_utf8(remote_command),batch=True),
                                   capture_output=True,text=True,timeout=timeout)
         else:
-            result=subprocess.run(command,capture_output=True,text=True,timeout=timeout)
+            result=subprocess.run(command,capture_output=True,text=True,timeout=timeout,
+                                  env=_utf8_env())
     except (OSError,subprocess.TimeoutExpired,ValueError) as exc:
         return [f"SESSION READ FAILED: {exc}"]
     if result.returncode!=0:
@@ -152,14 +167,17 @@ def send_text(session: SessionInfo, text: str, enter: bool = True,
         if session.host:
             command=" ".join(shlex.quote(item) for item in load)+" && "+" ".join(shlex.quote(item) for item in paste)
             if enter:command+=" && "+" ".join(shlex.quote(item) for item in press)
-            result=subprocess.run(ssh_argv(session.host,command,batch=True),input=value,
+            result=subprocess.run(ssh_argv(session.host,_remote_utf8(command),batch=True),input=value,
                                   capture_output=True,text=True,timeout=timeout)
         else:
-            result=subprocess.run(load,input=value,capture_output=True,text=True,timeout=timeout)
+            result=subprocess.run(load,input=value,capture_output=True,text=True,
+                                  timeout=timeout,env=_utf8_env())
             if result.returncode==0:
-                result=subprocess.run(paste,capture_output=True,text=True,timeout=timeout)
+                result=subprocess.run(paste,capture_output=True,text=True,timeout=timeout,
+                                      env=_utf8_env())
             if enter and result.returncode==0:
-                result=subprocess.run(press,capture_output=True,text=True,timeout=timeout)
+                result=subprocess.run(press,capture_output=True,text=True,timeout=timeout,
+                                      env=_utf8_env())
     except (OSError,subprocess.TimeoutExpired,ValueError) as exc:
         return False,str(exc)
     detail=(result.stderr or result.stdout).strip()

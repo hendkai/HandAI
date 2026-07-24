@@ -37,3 +37,12 @@ Variante sollte nur in einem vertrauenswürdigen Netz verwendet werden. Über di
 Tailscale-Adresse läuft der Netzwerkpfad durch das verschlüsselte Tailnet; dies ist
 die empfohlene Variante. Der Pairing-Link ist ein temporäres Geheimnis und sollte
 nicht geteilt werden.
+
+## Tokens mit dem Handy eingeben
+
+Beim Hinzufügen eines Hermes-Servers oder OpenClaw-Gateways kann **Enter token
+with phone** gewählt werden. Der Handheld zeigt einen einmaligen QR-Code und
+speichert die Eingabe nach dem Absenden direkt im lokalen Credential-Store.
+Der Server muss tokenlosen Zugriff selbst erlauben, damit **No token** funktioniert.
+Ein Hermes-Workspace liegt immer auf dem ausgewählten entfernten Hermes-Server,
+nicht als besonderer Ordner auf dem Handheld.

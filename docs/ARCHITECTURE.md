@@ -29,7 +29,11 @@ ist ein Transport (`local` on-device / `ssh` zu einem Host). Das Cockpit-Menü i
 komplett aus diesen zwei Listen abgeleitet. „Alle Provider die es gibt" hinzufügen =
 Einträge in `handai.json`, **kein Code**.
 
-Der Nutzer wählt frei **Provider × Modus × Arbeitsverzeichnis**. Nicht jede Kombi ist
+Der Nutzer wählt frei **Provider × Modus × Projekt**. Bei SSH-Zielen ermittelt
+HandAI Git-Workspaces unter den üblichen Projektwurzeln über einen einzelnen
+schreibgeschützten SSH-Aufruf. Die Pixel-GUI zeigt nur Projektnamen und merkt sich
+pro Ziel das zuletzt verwendete Projekt; der eigentliche Pfad bleibt intern.
+Nicht jede Kombi ist
 erlaubt (`allowed_modes` pro Provider) — z.B. `codex-remote` nur remote. Aus den
 Settings angelegte Ziele liegen unter `$HANDAI_STATE/devices.json` und werden als
 `managed-*`-Modi ergänzt. Neben SSH gibt es direkte `openclaw-gateway`- und
@@ -92,3 +96,13 @@ QR-Links und wird für GET und POST geprüft. Lokale Eingaben gehen literal übe
 `tmux send-keys -l`; für Remote-Ziele wird der Text base64-kodiert über SSH in
 einen tmux-Buffer geladen. Damit erreicht Nutztext keine lokale Shell-Auswertung.
 Eine aktive Tailscale-Adresse wird gegenüber unverschlüsseltem LAN bevorzugt.
+
+## Codex Voice Control
+
+Für die optionale Sprachsteuerung bleibt die Audiodatei auf dem Handheld und
+wird mit whisper.cpp transkribiert. Der Text geht an eine bereits laufende,
+angemeldete Codex-tmux-Session. Codex antwortet mit einem zufällig
+nonce-gebundenen `HANDAI_ACTION`-Datensatz. `handai.voice_control` akzeptiert
+nur Aktionen aus einer festen lokalen Allowlist; direkte Controller-Events,
+Dateizugriffe und beliebige Shell-Kommandos sind nicht Teil des Protokolls.
+Kritische Aktionen durchlaufen zusätzlich die normale Bestätigung der GUI.

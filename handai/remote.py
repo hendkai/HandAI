@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from .devices import validate_ssh_host
@@ -24,6 +25,21 @@ from .devices import validate_ssh_host
 REMOTE_ENV_FILE = "~/.handai_env"
 REMOTE_HUB = "~/.local/state/handai/skills"  # where the mirrored skills hub lives
 SSH_SAFE_OPTS = ["-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=8"]
+
+
+@dataclass(frozen=True)
+class RemoteWorkspace:
+    name: str
+    path: str
+
+
+@dataclass(frozen=True)
+class RemoteInventory:
+    host: str
+    reachable: bool
+    workspaces: tuple[RemoteWorkspace,...] = ()
+    agents: tuple[tuple[str,bool],...] = ()  # (agent id, login marker found)
+    detail: str = ""
 
 
 def ssh_argv(host: str, *args: str, batch: bool = False, tty: bool = False) -> list[str]:
@@ -46,6 +62,67 @@ def diagnose(host: str, timeout: float = 12.0) -> tuple[bool, str]:
         return True, "SSH key accepted; tmux ready"
     detail = r.stderr.strip() or "connected, but tmux is missing"
     return False, detail
+
+
+_INVENTORY_SCRIPT = r"""
+printf 'READY\n'
+for agent in claude codex hermes opencode openclaw; do
+  command -v "$agent" >/dev/null 2>&1 || continue
+  login=0
+  case "$agent" in
+    claude) [ -s "$HOME/.claude/.credentials.json" ] || [ -s "$HOME/.claude.json" ] && login=1 ;;
+    codex) [ -s "$HOME/.codex/auth.json" ] && login=1 ;;
+    hermes) [ -s "$HOME/.hermes/config.yaml" ] || grep -q '^export HERMES_API_KEY=' "$HOME/.handai_env" 2>/dev/null && login=1 ;;
+    opencode) [ -s "$HOME/.local/share/opencode/auth.json" ] && login=1 ;;
+    openclaw) [ -s "$HOME/.openclaw/openclaw.json" ] || grep -q '^export OPENCLAW_' "$HOME/.handai_env" 2>/dev/null && login=1 ;;
+  esac
+  printf 'A\t%s\t%s\n' "$agent" "$login"
+done
+{
+  for root in "$HOME/projects" "$HOME/workspace" "$HOME/work"; do
+    [ -d "$root" ] && find "$root" -mindepth 1 -maxdepth 4 -type d -name .git -prune 2>/dev/null
+  done
+  find "$HOME" -mindepth 2 -maxdepth 3 -type d -name .git -prune 2>/dev/null
+} | while IFS= read -r git; do
+  project=${git%/.git}
+  printf 'W\t%s\n' "$project"
+done
+"""
+
+
+def parse_inventory(host:str,text:str,detail:str="") -> RemoteInventory:
+    ready=False;paths=[];agents=[]
+    for line in str(text).splitlines():
+        if line=="READY":ready=True;continue
+        fields=line.split("\t")
+        if len(fields)==2 and fields[0]=="W" and fields[1]:
+            paths.append(fields[1])
+        elif len(fields)==3 and fields[0]=="A":
+            agents.append((fields[1],fields[2]=="1"))
+    unique=list(dict.fromkeys(paths))
+    names={}
+    for path in unique:names[Path(path).name]=names.get(Path(path).name,0)+1
+    workspaces=[]
+    for path in unique:
+        leaf=Path(path).name or path
+        label=(f"{Path(path).parent.name} / {leaf}" if names[leaf]>1 else leaf)
+        workspaces.append(RemoteWorkspace(label,path))
+    workspaces.sort(key=lambda item:item.name.casefold())
+    return RemoteInventory(host,ready,tuple(workspaces),tuple(agents),detail)
+
+
+def discover_inventory(host:str,timeout:float=15.0) -> RemoteInventory:
+    """Discover repositories and installed/logged-in agents with one SSH call."""
+    try:
+        result=subprocess.run(ssh_argv(host,_INVENTORY_SCRIPT,batch=True),
+                              capture_output=True,text=True,timeout=timeout)
+    except (OSError,subprocess.TimeoutExpired,ValueError) as exc:
+        return RemoteInventory(host,False,detail=str(exc))
+    detail=result.stderr.strip()
+    inventory=parse_inventory(host,result.stdout,detail)
+    if result.returncode and not inventory.reachable:
+        return RemoteInventory(host,False,detail=detail or "SSH connection failed")
+    return inventory
 
 
 def ensure_key(path: Path | None = None) -> tuple[bool, str]:

@@ -69,6 +69,13 @@ fi
 
 echo "Installing $AGENT (requires network, max ${INSTALL_TIMEOUT}s per step)..."
 failures=0
+total=1
+[ "$AGENT" = all ] && total=5
+completed=0
+progress()
+{
+	echo "PROGRESS|$completed|$total|$1|$2" > "$STATUS_FILE"
+}
 for spec in \
 	"claude|Claude Code|@anthropic-ai/claude-code" \
 	"codex|Codex CLI|@openai/codex" \
@@ -78,19 +85,36 @@ for spec in \
 	label=${rest%%|*}
 	package=${rest#*|}
 	[ "$AGENT" = all ] || [ "$AGENT" = "$id" ] || continue
+	progress "$id" checking
+	if command -v "$id" >/dev/null 2>&1; then
+		echo
+		echo "$label is already installed - skipping."
+		completed=$((completed + 1))
+		progress "$id" installed
+		continue
+	fi
 	echo
 	echo "Installing $label..."
+	progress "$id" downloading
 	run_limited "$INSTALL_TIMEOUT" npm install -g "$package" || {
 		echo "Warning: $label install failed; remote use remains available." >&2
 		failures=$((failures + 1))
 	}
+	completed=$((completed + 1))
+	progress "$id" finished
 done
 
 # Current OpenClaw supports Node 22.22.3+, 24.15+ or 25.9+.
 if [ "$AGENT" = all ] || [ "$AGENT" = openclaw ]; then
+progress openclaw checking
+if command -v openclaw >/dev/null 2>&1; then
+	echo
+	echo "OpenClaw is already installed - skipping."
+else
 if node -e 'v=process.versions.node.split(".").map(Number); ok=(v[0]===22&&(v[1]>22||(v[1]===22&&v[2]>=3)))||(v[0]===24&&(v[1]>15||(v[1]===15&&v[2]>=0)))||(v[0]===25&&(v[1]>9||(v[1]===9&&v[2]>=0)))||v[0]>25; process.exit(ok?0:1)' ; then
 	echo
 	echo "Installing OpenClaw..."
+	progress openclaw downloading
 	run_limited "$INSTALL_TIMEOUT" npm install -g openclaw@latest || {
 		echo "Warning: OpenClaw install failed; remote use remains available." >&2
 		failures=$((failures + 1))
@@ -100,10 +124,19 @@ else
 	failures=$((failures + 1))
 fi
 fi
+completed=$((completed + 1))
+progress openclaw finished
+fi
 
-if { [ "$AGENT" = all ] || [ "$AGENT" = hermes ]; } && ! command -v hermes >/dev/null 2>&1; then
+if [ "$AGENT" = all ] || [ "$AGENT" = hermes ]; then
+progress hermes checking
+if command -v hermes >/dev/null 2>&1; then
+	echo
+	echo "Hermes Agent is already installed - skipping."
+else
 	echo
 	echo "Installing Hermes Agent from the official installer..."
+	progress hermes downloading
 	hermes_installer=/tmp/hermes-install.$$.sh
 	if command -v git >/dev/null 2>&1 &&
 		command -v xz >/dev/null 2>&1 &&
@@ -121,6 +154,9 @@ if { [ "$AGENT" = all ] || [ "$AGENT" = hermes ]; } && ! command -v hermes >/dev
 		failures=$((failures + 1))
 	fi
 	rm -f "$hermes_installer"
+fi
+completed=$((completed + 1))
+progress hermes finished
 fi
 
 echo

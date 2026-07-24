@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from unittest.mock import patch
 
 from handai.hermes_remote import HermesRemote
-from handai.phone import PhoneKeyboard
+from handai.phone import PhoneKeyboard,PhoneSecretInput
 from handai.tmux import SessionInfo
 
 
@@ -63,6 +63,20 @@ class TestPhonePairingIntegration(unittest.TestCase):
             self.assertEqual(response.status,200)
             # The QR pairing URL is single-use; a fresh browser cannot replay it.
             with self.assertRaises(urllib.error.HTTPError):urllib.request.urlopen(bridge.url,timeout=2)
+        finally:bridge.stop()
+
+    def test_one_time_phone_secret_input(self):
+        bridge=PhoneSecretInput("Hermes token","127.0.0.1",lifetime=20).start()
+        jar=CookieJar();opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        try:
+            page=opener.open(bridge.url,timeout=2).read().decode()
+            self.assertNotIn(bridge.token,page)
+            csrf=page.split("name=csrf value='",1)[1].split("'",1)[0]
+            data=urllib.parse.urlencode({"csrf":csrf,"secret":"secret-from-phone"}).encode()
+            response=opener.open(urllib.request.Request(f"http://127.0.0.1:{bridge.port}/save",data=data),timeout=2)
+            self.assertEqual(response.status,200)
+            self.assertTrue(bridge.submitted.wait(1))
+            self.assertEqual(bridge.value,"secret-from-phone")
         finally:bridge.stop()
 
 

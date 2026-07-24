@@ -18,6 +18,7 @@ from urllib.parse import parse_qs,urlparse
 from .tmux import SessionInfo
 
 MAX_TEXT=4096
+MAX_SECRET=4096
 
 
 def local_ip() -> str:
@@ -58,6 +59,9 @@ def send_session_text(session:SessionInfo,text:str,enter:bool=True,timeout:float
 
 _PAGE="""<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>
 <title>HandAI Phone Keyboard</title><style>body{background:#0a0e19;color:#e0eee2;font:18px monospace;max-width:720px;margin:auto;padding:24px}h1{color:#32d7cf}textarea{box-sizing:border-box;width:100%;height:45vh;background:#121b2b;color:white;border:3px solid #32d7cf;padding:14px;font:20px monospace}button{width:100%;padding:18px;margin-top:12px;background:#fac740;border:0;font:bold 20px monospace}label{display:block;margin:14px 0}.ok{color:#5ed376}</style></head><body><h1>HANDAI PHONE KEYBOARD</h1><p>Target: {target}</p><form method=post action='/send'><input type=hidden name=csrf value='{csrf}'><textarea autofocus name=text maxlength=4096 placeholder='Type for the agent...'></textarea><label><input type=checkbox name=enter checked> Press Enter after sending</label><button>SEND TO GAMEBOY</button></form><p class=ok>{message}</p></body></html>"""
+
+_SECRET_PAGE="""<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>HandAI secure pairing</title><style>body{background:#0a0e19;color:#e0eee2;font:18px monospace;max-width:720px;margin:auto;padding:24px}h1{color:#32d7cf}input{box-sizing:border-box;width:100%;background:#121b2b;color:white;border:3px solid #32d7cf;padding:16px;font:20px monospace}button{width:100%;padding:18px;margin-top:16px;background:#fac740;border:0;font:bold 20px monospace}.ok{color:#5ed376}</style></head><body><h1>HANDAI SECURE INPUT</h1><p>{label}</p>{form}<p class=ok>{message}</p></body></html>"""
 
 
 @dataclass
@@ -117,6 +121,78 @@ class PhoneKeyboard:
     def start(self):self.thread.start();return self
     def _run(self):
         while time.monotonic()-self.started<self.lifetime:self.server.handle_request()
+        self.server.server_close()
+    def stop(self):
+        self.started-=self.lifetime
+        try:
+            with socket.create_connection(("127.0.0.1",self.port),timeout=.2):pass
+        except OSError:pass
+        self.thread.join(timeout=1);self.server.server_close()
+
+
+@dataclass
+class PhoneSecretInput:
+    """One-shot, QR-paired secret entry for devices without a keyboard."""
+    label:str
+    host:str
+    port:int=0
+    lifetime:float=300.0
+
+    def __post_init__(self):
+        self.token=secrets.token_urlsafe(24);self.cookie_token=secrets.token_urlsafe(32)
+        self.csrf=secrets.token_urlsafe(24);self.paired=False
+        self.started=time.monotonic();self.value:str|None=None
+        self.submitted=threading.Event()
+        outer=self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*_):pass
+            def _cookie(self):
+                for item in self.headers.get("Cookie","").split(";"):
+                    if "=" in item:
+                        key,value=item.strip().split("=",1)
+                        if key=="handai_pair":return value
+                return ""
+            def _auth(self):return secrets.compare_digest(self._cookie(),outer.cookie_token)
+            def _headers(self):
+                self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","no-referrer")
+                self.send_header("X-Content-Type-Options","nosniff")
+                self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+            def _page(self,status=200):
+                if not self._auth():self.send_error(403);return
+                form=("<p>You can close this page.</p>" if outer.submitted.is_set() else
+                      f"<form method=post action='/save'><input type=hidden name=csrf value='{outer.csrf}'>"
+                      "<input autofocus required type=password name=secret maxlength=4096 autocomplete=off autocapitalize=off spellcheck=false>"
+                      "<button>SAVE ON HANDHELD</button></form>")
+                body=(_SECRET_PAGE.replace("{label}",html.escape(outer.label)).replace("{form}",form)
+                      .replace("{message}","SAVED" if outer.submitted.is_set() else "")).encode()
+                self.send_response(status);self.send_header("Content-Type","text/html; charset=utf-8");self._headers()
+                self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+            def do_GET(self):
+                supplied=parse_qs(urlparse(self.path).query).get("pair",[""])[0]
+                if not outer.paired and secrets.compare_digest(supplied,outer.token):
+                    outer.paired=True;self.send_response(303)
+                    self.send_header("Set-Cookie",f"handai_pair={outer.cookie_token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={int(outer.lifetime)}")
+                    self._headers();self.send_header("Location","/");self.end_headers();return
+                self._page()
+            def do_POST(self):
+                if not self._auth():self.send_error(403);return
+                try:length=int(self.headers.get("Content-Length","0"))
+                except ValueError:length=0
+                if length<1 or length>MAX_SECRET*4:self.send_error(413);return
+                form=parse_qs(self.rfile.read(length).decode("utf-8","replace"),keep_blank_values=True)
+                if not secrets.compare_digest(form.get("csrf",[""])[0],outer.csrf):self.send_error(403);return
+                value=form.get("secret",[""])[0]
+                if not value or len(value)>MAX_SECRET:self.send_error(400);return
+                outer.value=value;outer.submitted.set();self._page()
+        self.server=ThreadingHTTPServer(("0.0.0.0",self.port),Handler)
+        self.server.timeout=.5;self.port=self.server.server_address[1]
+        self.thread=threading.Thread(target=self._run,name="handai-secret",daemon=True)
+
+    @property
+    def url(self):return f"http://{self.host}:{self.port}/?pair={self.token}"
+    def start(self):self.thread.start();return self
+    def _run(self):
+        while time.monotonic()-self.started<self.lifetime and not self.submitted.is_set():self.server.handle_request()
         self.server.server_close()
     def stop(self):
         self.started-=self.lifetime

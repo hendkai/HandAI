@@ -157,6 +157,10 @@ python -m handai --ui pixel
   Push-to-talk, lokale mehrsprachige whisper.cpp-Transkription und Versand des
   editierbaren Textes an lokale oder entfernte Agent-Sessions. Kein Audio-Upload
   und kein API-Key erforderlich; Details in [docs/VOICE_INPUT.md](docs/VOICE_INPUT.md).
+- ✅ **Codex Voice Control**: Das lokale Whisper-Modell transkribiert einen
+  Handheld-Befehl; eine bereits angemeldete Codex-Session wählt ausschließlich
+  aus HandAIs fester Aktionsliste. Beliebige Shell-Befehle sind ausgeschlossen,
+  Herunterfahren benötigt weiterhin eine Bestätigung am Gerät.
 - ✅ **Kuratiertes CC0-Chiptune-Album**: sechs offline mitgelieferte, vollständige Tracks mit
   Hauptmenü-Theme und eigenen Themes für Claude, Codex, Hermes, OpenCode und
   OpenClaw; Lautstärke, An/Aus und Trackwahl liegen in den Settings.
@@ -164,6 +168,10 @@ python -m handai --ui pixel
   durchsuchen und installieren, ohne eine Repository-Adresse eintippen zu müssen.
 - ✅ **Remote-Geräte-Assistent**: SSH-Rechner mit Key-Pairing und Diagnose sowie
   direkte OpenClaw-WebSocket- und Hermes-Sessions-API-Ziele persistent verwalten.
+- ✅ **Intelligente Remote-/Projekt-Erkennung**: erreichbare Ziele, installierte
+  Agenten, vorhandene Login-Marker und Git-Workspaces werden parallel erkannt.
+  Projekte erscheinen nur mit ihrem Namen in einem D-Pad-Menü; der zuletzt
+  verwendete Workspace steht beim nächsten Start als **Continue** ganz oben.
 - ✅ **Geführter Erststart + Sicherheit**: WLAN, Tailscale, Remoteziel und OAuth;
   optional PIN-verschlüsselter Credential-Store und einmalige QR-Handy-Kopplung.
 

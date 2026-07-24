@@ -20,11 +20,12 @@ import subprocess
 import sys
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor,as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 
-from . import agent_install, audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux
+from . import agent_install, audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux, voice_control
 from .config import Config, config_path
 from .providers import Mode, Provider
 from .router import build_target
@@ -587,6 +588,10 @@ class PixelCockpit:
         self.cfg=cfg; self.secrets=secrets; self.ui=ui; self.status="SYSTEM READY"
         self.hub=skills.hub_dir(cfg.skills_dir)
         self.music=music.MusicPlayer()
+        # Successful remote launches stay inside tmux after the console is
+        # closed. Keep their session names so every page can show which remote
+        # clients are currently connected without blocking the UI on SSH.
+        self.remote_clients:dict[str,set[str]]={}
         self.ui.system_action_handler=self.handle_system_action
 
     def handle_system_action(self,action:str):
@@ -614,13 +619,39 @@ class PixelCockpit:
         u=self.ui; u.clear(); u.rect(0,0,640,58,u.PANEL); u.rect(0,55,640,3,u.CYAN)
         # Tiny pixel bot logo.
         u.rect(20,14,30,30,u.CYAN); u.rect(25,19,20,16,u.BG); u.rect(29,23,4,4,u.YELLOW); u.rect(38,23,4,4,u.YELLOW)
-        u.text(64,12,"HANDAI",u.INK,3); u.text(64,38,"PIXEL COCKPIT",u.CYAN,1)
+        u.text(64,12,"HANDAI",u.INK,3); self.draw_remote_clients(64,38)
         # The battery belongs to a stable screen location, not among page
         # titles.  Keep it pinned to the top-right corner on every chrome page.
         self.draw_wifi(466,16)
         self.draw_battery(548,16)
         short=title[:17]; u.text(250,20,short,u.YELLOW,2,max_chars=17)
         if subtitle: u.text(22,72,subtitle,u.MUTED,1,max_chars=96)
+
+    def remote_client_labels(self)->list[str]:
+        labels={"hermes":"HERMES","openclaw":"OPENCLAW","codex":"CODEX"}
+        active=getattr(self,"remote_clients",{})
+        ordered=[item for item in ("hermes","openclaw","codex") if active.get(item)]
+        ordered.extend(sorted(item for item,sessions in active.items()
+                              if sessions and item not in ordered))
+        return [labels.get(item,item.upper()) for item in ordered]
+
+    def draw_remote_clients(self,x:int=64,y:int=38,max_chars:int=45):
+        """Permanent, non-blocking status for active remote agent sessions."""
+        u=self.ui;labels=self.remote_client_labels()
+        if not labels:
+            u.text(x,y,"PIXEL COCKPIT",u.CYAN,1,max_chars=max_chars)
+            return
+        text="REMOTE: "+" ".join(f"{label}+" for label in labels)
+        u.text(x,y,text,u.GREEN,1,max_chars=max_chars)
+
+    def mark_remote_client(self,target)->None:
+        if target.mode.is_remote:
+            self.remote_clients.setdefault(target.provider.id,set()).add(target.session)
+
+    def forget_remote_session(self,session_name:str)->None:
+        for provider,sessions in list(self.remote_clients.items()):
+            sessions.discard(session_name)
+            if not sessions:self.remote_clients.pop(provider,None)
 
     def draw_battery(self,x:int=236,y:int=18):
         u=self.ui;state=power.battery_state()
@@ -682,6 +713,7 @@ class PixelCockpit:
             for i in range(0,640,32):u.rect(i,0,16,7,brand.accent)
             self.draw_wifi(466,16)
             self.draw_battery(548,16)
+            self.draw_remote_clients(188,18,42)
             self.draw_provider_mark(brand,34,42,126)
             word=brand.wordmark[:15];scale=5 if len(word)<=9 else 4
             u.text(188,60,word,brand.accent,scale,max_chars=15)
@@ -841,14 +873,17 @@ class PixelCockpit:
                 u.text(28,337,state_text,u.GREEN if snap.state=="success" else u.PINK if snap.state=="failed" else u.CYAN,2,max_chars=42)
                 for i,line in enumerate(oauth.display_lines(snap.output,3,70)):
                     u.text(28,365+i*17,line,u.MUTED,1,max_chars=93)
-                self.footer("SCAN QR  |  A ENTER RETURNED CODE  |  B CANCEL")
+                self.footer("A PHONE PASTE   START HANDHELD INPUT   B CANCEL")
                 u.present()
                 if snap.done:
                     break
                 event=u.event_timeout(250)
                 if event in ("b","cancel","quit"):
                     session.cancel();break
-                if event in ("a","done"):
+                if event=="a":
+                    value=self.phone_secret(f"{p.label} returned login code")
+                    if value:session.send(value)
+                elif event=="done":
                     value=self.prompt("PASTE LOGIN CODE")
                     if value:session.send(value)
             final=session.wait(2)
@@ -874,15 +909,49 @@ class PixelCockpit:
         else:self.secrets.clear(p.id);self.status=f"ACCESS TOKEN CLEARED FOR {p.label}"
 
     def new_session(self):
-        p=self.pick("NEW / PROVIDER",self.cfg.providers,lambda x:f"{x.label}  [{x.auth}]")
+        # A launch menu should contain launchable tools, not the complete
+        # provider catalogue. Provider installation and remote setup have
+        # their own menus.
+        self.cfg.reload_devices()
+        ready=[p for p in self.cfg.providers if self.provider_readiness(p)]
+        if not ready:
+            self.toast("NO READY PROVIDERS",[
+                "INSTALL A LOCAL AGENT OR CONFIGURE A REMOTE TARGET.",
+                "THEN RETURN TO NEW SESSION.",
+            ])
+            return
+        p=self.pick("NEW / READY",ready,self.ready_provider_label,
+                    subtitle="ONLY INSTALLED OR CONFIGURED PROVIDERS")
         if p:self.provider_hub(p)
+
+    def provider_readiness(self,p:Provider)->tuple[bool,bool]:
+        modes=self.cfg.modes_for(p)
+        local=bool(p.command and shutil.which(p.command[0]) and
+                   any(not mode.is_remote for mode in modes))
+        remote=any(mode.is_remote for mode in modes)
+        return local,remote
+
+    def ready_provider_label(self,p:Provider)->str:
+        local,remote=self.provider_readiness(p)
+        states=[]
+        if local:states.append("LOCAL READY")
+        if remote:states.append("REMOTE READY")
+        return f"+ {p.label} [{' + '.join(states)}]"
 
     def start_provider_session(self,p:Provider):
         if p.supports_auth("token-env") and not p.supports_auth("oauth-device") and not self.secrets.has(p.id):
             self.toast("ACCESS CREDENTIAL REQUIRED - OPENING ADVANCED LOGIN"); self.api_login(p)
             if not self.secrets.has(p.id):return
-        m=self.pick("NEW / MODE",self.cfg.modes_for(p),lambda x:f"{x.label}  {x.host or 'DEVICE'}")
+        modes=self.cfg.modes_for(p)
+        self.draw_busy("FINDING REMOTES AND PROJECTS")
+        inventories=self.scan_remote_modes(modes)
+        m=self.pick("NEW / TARGET",modes,lambda x:self.remote_mode_label(x,inventories),
+                    subtitle="ONLINE TARGETS, LOGINS AND PROJECTS")
         if not m:return
+        state=inventories.get(m.id)
+        if m.is_ssh and (not isinstance(state,remote.RemoteInventory) or not state.reachable):
+            self.toast("REMOTE COMPUTER IS OFFLINE",[(state.detail if isinstance(state,remote.RemoteInventory) else "") or "SSH KEY OR NETWORK NOT READY"])
+            return
         if m.transport=="openclaw-gateway":
             os.environ["OPENCLAW_GATEWAY_URL"]=m.endpoint or ""
             gateway_token=self.secrets.get("gateway:"+m.id)
@@ -893,10 +962,15 @@ class PixelCockpit:
             remote_key=self.secrets.get("gateway:"+m.id)
             if remote_key:os.environ["HERMES_REMOTE_TOKEN"]=remote_key
             else:os.environ.pop("HERMES_REMOTE_TOKEN",None)
-        choices=list(self.cfg.recent_workdirs)
-        if m.default_workdir and m.default_workdir not in choices: choices.insert(0,m.default_workdir)
-        choices.append("<ENTER PATH>"); wd=self.pick("NEW / WORKDIR",choices)
-        if wd=="<ENTER PATH>": wd=self.prompt("PATH ON TARGET",m.default_workdir or "~/")
+        if m.transport in ("openclaw-gateway","hermes-api") and not self.secrets.has("gateway:"+m.id):
+            login=self.pick("LOGIN NEEDED",["ENTER TOKEN WITH PHONE","CONTINUE WITHOUT TOKEN","BACK"],
+                            subtitle=f"{m.label} IS ONLINE - NO TOKEN SAVED")
+            if login=="ENTER TOKEN WITH PHONE":
+                token=self.phone_secret(f"{m.label} login token")
+                if token:self.secrets.set("gateway:"+m.id,token)
+                else:return
+            elif login!="CONTINUE WITHOUT TOKEN":return
+        wd=self.choose_workspace(m,state)
         if wd is None:return
         needs_local_cli=m.transport in ("local","openclaw-gateway")
         if needs_local_cli and not shutil.which(p.command[0]):
@@ -906,10 +980,76 @@ class PixelCockpit:
         except ValueError as e:self.toast(str(e));return
         self.session_console(target)
 
+    def scan_remote_modes(self,modes):
+        states={}
+        remote_modes=[m for m in modes if m.is_remote]
+        def scan(mode):
+            if mode.is_ssh:return remote.discover_inventory(mode.host or "")
+            return devices.endpoint_reachable(mode.endpoint or "")
+        with ThreadPoolExecutor(max_workers=min(8,max(1,len(remote_modes)))) as pool:
+            futures={pool.submit(scan,mode):mode for mode in remote_modes}
+            for future in as_completed(futures):
+                mode=futures[future]
+                try:states[mode.id]=future.result()
+                except Exception as exc:states[mode.id]=remote.RemoteInventory(mode.host or "",False,detail=str(exc))
+        return states
+
+    def remote_mode_label(self,mode,states):
+        if not mode.is_remote:return f"+ {mode.label} [THIS HANDHELD]"
+        state=states.get(mode.id)
+        if mode.is_ssh and isinstance(state,remote.RemoteInventory):
+            login=sum(1 for _,ready in state.agents if ready)
+            return (f"{'+' if state.reachable else 'X'} {mode.label} "
+                    f"[{len(state.workspaces)} PROJECTS / {login} LOGINS]")
+        token=self.secrets.has("gateway:"+mode.id)
+        return f"{'+' if state else 'X'} {mode.label} [{'TOKEN SAVED' if token else 'TOKEN NEEDED'}]"
+
+    def choose_workspace(self,mode,state):
+        if mode.transport in ("openclaw-gateway","hermes-api"):return mode.default_workdir or "~"
+        if mode.is_ssh and isinstance(state,remote.RemoteInventory):
+            projects=list(state.workspaces)
+        else:
+            paths=list(self.cfg.recent_workdirs)
+            if mode.default_workdir and mode.default_workdir not in paths:paths.insert(0,mode.default_workdir)
+            projects=[remote.RemoteWorkspace(Path(path).name or "DEFAULT WORKSPACE",path) for path in paths]
+        if not projects and mode.default_workdir:
+            projects=[remote.RemoteWorkspace("DEFAULT WORKSPACE",mode.default_workdir)]
+        last=preferences.last_workspace(mode.id)
+        if last:
+            previous=remote.RemoteWorkspace("CONTINUE: "+str(last.get("name") or "LAST PROJECT"),str(last["path"]))
+            projects=[previous,*[item for item in projects if item.path!=previous.path]]
+        workspace=self.pick("CHOOSE PROJECT",projects,lambda item:item.name,
+                            subtitle=f"{len(projects)} WORKSPACES FOUND - NO PATH ENTRY NEEDED")
+        if not workspace:return None
+        clean_name=workspace.name.removeprefix("CONTINUE: ")
+        preferences.save_last_workspace(mode.id,clean_name,workspace.path)
+        return workspace.path
+
+    def smart_remote_discovery(self):
+        modes=[m for m in self.cfg.modes if m.is_remote]
+        self.draw_busy("SCANNING REMOTES AND PROJECTS")
+        states=self.scan_remote_modes(modes)
+        mode=self.pick("REMOTE DISCOVERY",modes,lambda m:self.remote_mode_label(m,states),
+                       subtitle="D-PAD SELECTS A COMPUTER OR GATEWAY")
+        if not mode:return
+        state=states.get(mode.id)
+        if mode.is_ssh and isinstance(state,remote.RemoteInventory):
+            if not state.reachable:self.toast("REMOTE OFFLINE",[state.detail or "CHECK SSH KEY AND NETWORK"]);return
+            rows=[f"{'+' if login else '!'} {agent.upper()} {'LOGIN FOUND' if login else 'LOGIN NEEDED'}"
+                  for agent,login in state.agents]
+            rows.extend(f"PROJECT: {workspace.name}" for workspace in state.workspaces)
+            self.pick(mode.label,rows or ["ONLINE - NO PROJECTS OR AGENTS FOUND"],
+                      subtitle="DISCOVERED AGENTS AND PROJECTS")
+        else:
+            self.toast(f"{mode.label}: {'ONLINE' if state else 'OFFLINE'}",[
+                "LOGIN TOKEN SAVED" if self.secrets.has("gateway:"+mode.id) else "LOGIN TOKEN NEEDED",
+            ])
+
     def session_console(self,target):
         self.draw_busy(f"STARTING {target.provider.label}")
         ok,detail=tmux.start_target(target)
         if not ok:self.toast("SESSION START FAILED",[detail]);return
+        self.mark_remote_client(target)
         session=tmux.from_target(target);self.status=f"SESSION READY: {target.provider.label}"
         while True:
             self.chrome(target.provider.label,target.display)
@@ -998,7 +1138,10 @@ class PixelCockpit:
         act=self.pick(session.name,["OPEN PIXEL CONSOLE","TERMINAL ATTACH","KILL SESSION"])
         if act=="OPEN PIXEL CONSOLE":self.session_viewer(session,p.label)
         elif act=="TERMINAL ATTACH":self.interactive(tmux.attach_argv(session))
-        elif act=="KILL SESSION":self.toast("SESSION KILLED" if tmux.kill(session) else "KILL FAILED")
+        elif act=="KILL SESSION":
+            killed=tmux.kill(session)
+            if killed:self.forget_remote_session(session.name)
+            self.toast("SESSION KILLED" if killed else "KILL FAILED")
 
     def sessions(self):
         self.draw_busy("SCANNING SESSIONS")
@@ -1008,7 +1151,10 @@ class PixelCockpit:
         act=self.pick(s.name,["OPEN PIXEL CONSOLE","TERMINAL ATTACH","KILL SESSION"])
         if act=="OPEN PIXEL CONSOLE":self.session_viewer(s,s.name)
         elif act=="TERMINAL ATTACH":self.interactive(tmux.attach_argv(s));self.status=f"DETACHED FROM {s.name}"
-        elif act=="KILL SESSION":self.status=f"KILLED {s.name}" if tmux.kill(s) else f"KILL FAILED: {s.name}"
+        elif act=="KILL SESSION":
+            killed=tmux.kill(s)
+            if killed:self.forget_remote_session(s.name)
+            self.status=f"KILLED {s.name}" if killed else f"KILL FAILED: {s.name}"
 
     def session_viewer(self,session,label):
         while True:
@@ -1037,12 +1183,13 @@ class PixelCockpit:
             remote_modes=[m for m in self.cfg.modes if m.is_remote]
             candidates=[p for p in self.cfg.providers
                         if any(m in self.cfg.modes_for(p) for m in remote_modes)]
-            choices=["ADD REMOTE TARGET",*candidates]
+            choices=["SCAN REMOTES & PROJECTS","ADD REMOTE TARGET",*candidates]
             choice=self.pick("REMOTE PROVIDERS",choices,
                              lambda p:p if isinstance(p,str) else
                              f"? {p.label} [CHOOSE TARGET]",
                              subtitle="RUN THE AGENT ON YOUR COMPUTER OR SERVER")
-            if choice=="ADD REMOTE TARGET":self.remote_devices()
+            if choice=="SCAN REMOTES & PROJECTS":self.smart_remote_discovery()
+            elif choice=="ADD REMOTE TARGET":self.remote_devices()
             elif choice:self.provider_hub(choice)
 
     def provider_label(self,p):
@@ -1109,12 +1256,16 @@ class PixelCockpit:
             self.draw_busy("REQUESTING LOGIN QR");ok,value=tailscale.login_url()
             if not ok:self.toast(value);return
             if value=="already-online":self.toast("TAILSCALE IS ALREADY ONLINE");return
-            self.show_qr("TAILSCALE LOGIN",value,"SCAN WITH PHONE - LOGIN - THEN PRESS B")
+            self.show_qr("TAILSCALE LOGIN",value,"SCAN WITH PHONE - WAITING FOR CONNECTION",
+                         complete=lambda:tailscale.status().online)
             fresh=tailscale.status();self.status=f"TAILSCALE: {fresh.state.upper()}"
+            if fresh.online:self.toast("TAILSCALE CONNECTED",[
+                f"NAME: {fresh.name or '-'}",f"IP: {' '.join(fresh.ips)}",
+            ])
         elif act=="LOGOUT" and self.pick("TAILSCALE LOGOUT",["YES LOGOUT","CANCEL"])=="YES LOGOUT":
             ok,msg=tailscale.logout();self.status="TAILSCALE LOGGED OUT" if ok else msg;self.toast(self.status)
 
-    def show_qr(self,title,value,hint):
+    def show_qr(self,title,value,hint,complete=None):
         try:matrix=phone.qr_matrix(value)
         except RuntimeError as e:self.toast(str(e),[value]);return
         self.chrome(title,value[:78]);size=len(matrix);scale=max(1,min(8,310//size));span=size*scale;x=(640-span)//2;y=104
@@ -1123,7 +1274,21 @@ class PixelCockpit:
             for col,on in enumerate(bits):
                 if on:self.ui.rect(x+col*scale,y+row*scale,scale,scale,(0,0,0))
         self.footer(hint);self.ui.present()
-        while self.ui.event() not in ("a","b","done","cancel","quit"):pass
+        while True:
+            event=self.ui.event_timeout(500) if complete else self.ui.event()
+            if event in ("a","b","done","cancel","quit"):return False
+            if complete and complete():return True
+
+    def phone_secret(self,label):
+        ts=tailscale.status();host=phone.safe_ip(ts.ips) if ts.online else None
+        host=host or phone.local_ip()
+        if host=="127.0.0.1":self.toast("NO LAN OR TAILSCALE IP FOUND");return None
+        bridge=phone.PhoneSecretInput(label,host).start()
+        try:
+            self.show_qr("ENTER WITH PHONE",bridge.url,"SCAN QR - ENTER ON PHONE - B CANCELS",
+                         complete=bridge.submitted.is_set)
+            return bridge.value
+        finally:bridge.stop()
 
     def phone_keyboard(self):
         self.draw_busy("SCANNING SESSIONS");sessions=tmux.list_all(self.cfg.modes)
@@ -1147,6 +1312,7 @@ class PixelCockpit:
             model="READY" if audio.model_path().exists() else "NOT INSTALLED"
             acts=[
                 "RECORD PROMPT",
+                "CODEX VOICE CONTROL",
                 f"INPUT SOURCE: {source.label if source else 'NONE'}",
                 "BLUETOOTH HEADSETS",
                 f"LOCAL VOICE MODEL: {model}",
@@ -1156,14 +1322,14 @@ class PixelCockpit:
             act=self.pick("VOICE INPUT",acts,subtitle="LOCAL SPEECH TO TEXT - NO API KEY")
             if act in (None,"BACK"):return
             if act=="RECORD PROMPT":self.record_voice_prompt(source)
+            elif act=="CODEX VOICE CONTROL":self.codex_voice_control(source)
             elif act.startswith("INPUT SOURCE"):self.choose_audio_source(sources)
             elif act=="BLUETOOTH HEADSETS":self.bluetooth_headsets()
             elif act.startswith("LOCAL VOICE MODEL"):
                 if audio.model_path().exists():
                     self.toast("LOCAL WHISPER MODEL READY",[str(audio.model_path()),"MULTILINGUAL TINY-Q5 MODEL","NO AUDIO LEAVES THE DEVICE."])
                 elif self.pick("INSTALL VOICE MODEL",["DOWNLOAD 31 MB","CANCEL"],subtitle="MULTILINGUAL - CHECKSUM VERIFIED")=="DOWNLOAD 31 MB":
-                    self.draw_busy("DOWNLOADING VOICE MODEL")
-                    ok,msg=audio.install_model();self.toast(msg if ok else "MODEL INSTALL FAILED",[msg] if not ok else [])
+                    self.download_voice_model()
             elif act=="HOW VOICE INPUT WORKS":
                 self.toast("PUSH TO TALK",[
                     "CHOOSE A RUNNING AGENT SESSION.",
@@ -1172,6 +1338,114 @@ class PixelCockpit:
                     "EDIT THE TEXT, THEN SEND IT.",
                     "BLUETOOTH MIC REQUIRES HFP OR HSP; A2DP IS PLAYBACK ONLY.",
                 ])
+
+    def download_voice_model(self):
+        def update(done:int,total:int,phase:str):
+            percent=max(0,min(100,round(100*done/max(1,total))))
+            u=self.ui;self.chrome("VOICE MODEL",phase.upper())
+            u.frame(52,143,536,54,u.CYAN,4)
+            width=round(520*percent/100)
+            if width:u.rect(60,151,width,38,u.GREEN if phase=="installed" else u.YELLOW)
+            u.text(260,162,f"{percent}%",u.BG if width>250 else u.INK,3,max_chars=8)
+            u.text(106,225,f"{done/(1024*1024):.1f} / {total/(1024*1024):.1f} MB",
+                   u.CYAN,2,max_chars=32)
+            status={"downloading":"DOWNLOADING MODEL",
+                    "verifying":"VERIFYING CHECKSUM",
+                    "installed":"VOICE MODEL INSTALLED"}.get(phase,phase.upper())
+            u.text(125,276,status,u.GREEN if phase=="installed" else u.YELLOW,
+                   3,max_chars=30)
+            self.footer("PLEASE WAIT - DOWNLOAD CONTINUES");u.present()
+        ok,msg=audio.install_model(progress=update)
+        self.status=msg
+        self.toast("VOICE MODEL INSTALLED" if ok else "MODEL INSTALL FAILED",
+                   [msg,"LOCAL SPEECH RECOGNITION IS READY."] if ok else [msg])
+
+    def transcribe_voice_command(self,source)->str|None:
+        if not source:
+            self.toast("NO MICROPHONE SELECTED",[
+                "SELECT A MICROPHONE OR PAIR A BLUETOOTH HFP HEADSET.",
+            ]);return None
+        if not audio.whisper_available() or not audio.model_path().exists():
+            self.toast("LOCAL VOICE MODEL NOT READY",[
+                "INSTALL IT UNDER LOCAL VOICE MODEL FIRST.",
+            ]);return None
+        wav=audio.state_dir()/"handheld-control.wav"
+        self.music.pause()
+        try:process=audio.start_recording(source,wav)
+        except OSError as exc:
+            self.music.resume();self.toast("MICROPHONE START FAILED",[str(exc)]);return None
+        u=self.ui;self.chrome("CODEX VOICE","SPEAK A HANDHELD COMMAND")
+        u.frame(54,125,532,210,u.PINK,5)
+        for index,height in enumerate((22,58,94,42,116,72,34,104,62,28,82,110,48,88,38)):
+            u.rect(78+index*32,230-height//2,14,height,u.CYAN if index%2 else u.YELLOW)
+        u.text(118,300,"SPEAK, THEN PRESS A",u.INK,3,max_chars=30)
+        self.footer("A / B / START  STOP RECORDING");u.present()
+        while u.event() not in ("a","b","done","cancel","quit"):pass
+        ok,message=audio.stop_recording(process)
+        self.music.resume()
+        if not ok or not wav.exists() or wav.stat().st_size<=44:
+            self.toast("RECORDING FAILED",[message or "NO AUDIO RECEIVED"]);return None
+        self.draw_busy("UNDERSTANDING SPEECH LOCALLY")
+        ok,text=audio.transcribe(wav)
+        if not ok:self.toast("TRANSCRIPTION FAILED",[text]);return None
+        return text.strip() or None
+
+    def codex_voice_control(self,source):
+        self.draw_busy("FINDING CODEX SESSIONS")
+        sessions=[
+            session for session in tmux.list_all(self.cfg.modes)
+            if session.name.startswith(("handai-codex-","handai-codex-remote-"))
+        ]
+        session=self.pick("CODEX CONTROLLER",sessions,
+                          lambda item:f"{item.name} [{item.host or 'DEVICE'}]",
+                          subtitle="CODEX INTERPRETS; HANDAI ALLOWS SAFE ACTIONS ONLY")
+        if not session:
+            self.toast("NO CODEX SESSION READY",[
+                "START A CODEX SESSION FIRST, THEN TRY AGAIN.",
+            ]);return
+        transcript=self.transcribe_voice_command(source)
+        if not transcript:return
+        request_id=voice_control.nonce()
+        sent,message=tmux.send_text(
+            session,voice_control.prompt(transcript,request_id)
+        )
+        if not sent:self.toast("CODEX COMMAND FAILED",[message]);return
+        deadline=time.monotonic()+35
+        action=None
+        while time.monotonic()<deadline:
+            self.chrome("CODEX VOICE",f"HEARD: {transcript[:70]}")
+            self.ui.frame(52,142,536,116,self.ui.CYAN,4)
+            self.ui.text(112,169,"CODEX IS CHOOSING AN ACTION",self.ui.YELLOW,2,max_chars=42)
+            self.ui.text(172,218,"B CANCELS",self.ui.MUTED,2,max_chars=24)
+            self.footer("ONLY ALLOWLISTED HANDHELD ACTIONS CAN RUN");self.ui.present()
+            action=voice_control.parse(tmux.capture(session,40),request_id)
+            if action:break
+            if self.ui.event_timeout(350) in ("b","cancel","quit"):return
+        if not action:self.toast("CODEX DID NOT RETURN AN ACTION",[transcript]);return
+        self.execute_voice_action(action,transcript)
+
+    def execute_voice_action(self,action:str,transcript:str=""):
+        handlers={
+            "open_new_session":self.new_session,
+            "open_sessions":self.sessions,
+            "open_network":self.network,
+            "open_bluetooth":self.bluetooth_headsets,
+            "open_phone_keyboard":self.phone_keyboard,
+            "open_voice":lambda:self.toast("VOICE INPUT READY"),
+            "volume_up":lambda:self.handle_system_action("volume_up"),
+            "volume_down":lambda:self.handle_system_action("volume_down"),
+            "volume_mute":lambda:self.handle_system_action("volume_mute"),
+            "show_status":lambda:self.toast("HANDHELD STATUS",[
+                network.status(),power.battery_label(power.battery_state()),
+                f"REMOTE CLIENTS: {', '.join(self.remote_client_labels()) or 'NONE'}",
+            ]),
+            "shutdown":self.shutdown,
+            "none":lambda:self.toast("VOICE COMMAND NOT ALLOWED",[transcript]),
+        }
+        handler=handlers.get(action)
+        if not handler:self.toast("UNKNOWN VOICE ACTION",[action]);return
+        self.status=f"VOICE ACTION: {action.replace('_',' ').upper()}"
+        handler()
 
     def choose_audio_source(self,sources):
         if not sources:
@@ -1376,12 +1650,22 @@ class PixelCockpit:
                              subtitle="PAIR HEADSETS WITH MICROPHONE / HFP")
             if choice in (None,"BACK"):return
             if choice=="SCAN AND PAIR":
-                self.draw_busy("SCANNING BLUETOOTH - 8 SECONDS")
-                devices_found=audio.bluetooth_devices(scan=True)
-                device=self.pick("FOUND DEVICES",devices_found,lambda x:x.label)
-                if device:
-                    self.draw_busy(f"PAIRING {device.label}")
-                    ok,msg=audio.connect_bluetooth(device,pair=True);self.toast(msg if ok else "PAIRING FAILED",[msg] if not ok else [])
+                while True:
+                    self.draw_busy("SCANNING BLUETOOTH - 12 SECONDS")
+                    devices_found,scan_status=audio.scan_bluetooth()
+                    if not devices_found:
+                        again=self.pick("NO BLUETOOTH DEVICES",[
+                            "SCAN AGAIN","BACK",
+                        ],subtitle=f"{scan_status[:52]} - PAIRING MODE ON / KEEP CLOSE")
+                        self.status=scan_status
+                        if again=="SCAN AGAIN":continue
+                        break
+                    device=self.pick("FOUND DEVICES",devices_found,lambda x:x.label)
+                    if device:
+                        self.draw_busy(f"PAIRING {device.label}")
+                        ok,msg=audio.connect_bluetooth(device,pair=True)
+                        self.toast(msg if ok else "PAIRING FAILED",[msg] if not ok else [])
+                    break
             else:
                 self.draw_busy(f"CONNECTING {choice.label}")
                 ok,msg=audio.connect_bluetooth(choice);self.toast(msg if ok else "CONNECTION FAILED",[msg] if not ok else [])
@@ -1621,7 +1905,10 @@ class PixelCockpit:
                 if not label:continue
                 dev=devices.RemoteDevice(devices.slug(label),label,"openclaw-gateway",address,"~")
                 devices.upsert(dev);self.cfg.reload_devices()
-                token=self.prompt("GATEWAY TOKEN","",True)
+                token_method=self.pick("GATEWAY LOGIN",["ENTER TOKEN WITH PHONE","ENTER ON HANDHELD","NO TOKEN"],
+                                       subtitle="PHONE ENTRY IS EASIEST")
+                token=(self.phone_secret("OpenClaw gateway token") if token_method=="ENTER TOKEN WITH PHONE"
+                       else self.prompt("GATEWAY TOKEN","",True) if token_method=="ENTER ON HANDHELD" else None)
                 if token:self.secrets.set("gateway:managed-"+dev.id,token)
                 self.status=f"ADDED OPENCLAW GATEWAY {label}"
             elif item=="ADD HERMES SERVER":
@@ -1634,7 +1921,10 @@ class PixelCockpit:
                 if not label:continue
                 dev=devices.RemoteDevice(devices.slug(label),label,"hermes-api",address,"~")
                 devices.upsert(dev);self.cfg.reload_devices()
-                token=self.prompt("REMOTE LOGIN TOKEN","",True)
+                token_method=self.pick("HERMES LOGIN",["ENTER TOKEN WITH PHONE","ENTER ON HANDHELD","NO TOKEN"],
+                                       subtitle="THE WORKSPACE STAYS ON THE HERMES SERVER")
+                token=(self.phone_secret("Hermes remote login token") if token_method=="ENTER TOKEN WITH PHONE"
+                       else self.prompt("REMOTE LOGIN TOKEN","",True) if token_method=="ENTER ON HANDHELD" else None)
                 if token:self.secrets.set("gateway:managed-"+dev.id,token)
                 self.status=f"ADDED HERMES SERVER {label}"
             else:
@@ -1771,31 +2061,81 @@ class PixelCockpit:
         helper="/usr/sbin/handai-install-agents"
         if not os.path.exists(helper):
             self.toast("INSTALLER ONLY PRESENT ON DEVICE IMAGE");return
-        labels={
-            "INSTALL CLAUDE CODE":"claude",
-            "INSTALL CODEX CLI":"codex",
-            "INSTALL OPENCODE":"opencode",
-            "INSTALL OPENCLAW":"openclaw",
-            "INSTALL HERMES":"hermes",
-            "INSTALL ALL (LONG)":"all",
-        }
         while True:
             current=agent_install.status()
+            installed=agent_install.installed()
+            agents=[(agent,label,installed.get(agent))
+                    for agent,label in agent_install.AGENTS.items() if agent!="all"]
+            missing=sum(path is None for _,_,path in agents)
+            all_choice=("all","ALL LOCAL AGENTS","INSTALLED" if not missing else None)
+            def render_agent(item):
+                if isinstance(item,str):return item
+                agent,label,path=item
+                if agent=="all":
+                    state="INSTALLED" if not missing else f"{missing} MISSING"
+                    return f"{'+' if not missing else 'O'} {label} [{state}]"
+                return f"{'+' if path else 'O'} {label} [{'INSTALLED' if path else 'NOT INSTALLED'}]"
             choice=self.pick(
                 "LOCAL AGENT INSTALLER",
-                [*labels, "VIEW INSTALL STATUS / LOG", "BACK"],
+                [*agents,all_choice,"VIEW INSTALL STATUS / LOG","BACK"],
+                render_agent,
                 subtitle=current,
             )
             if not choice or choice=="BACK":return
             if choice=="VIEW INSTALL STATUS / LOG":
-                self.toast(agent_install.status(),agent_install.tail())
+                if agent_install.active():self.agent_install_progress()
+                else:self.toast(agent_install.status(),agent_install.tail())
                 continue
-            ok,message=agent_install.start(labels[choice],helper)
+            agent,label,state=choice
+            if agent!="all" and state:
+                self.toast(f"{label} INSTALLED",[
+                    f"PATH: {state}",
+                    "REINSTALLATION IS DISABLED.",
+                    "USE PROVIDERS / LOGIN OR NEW SESSION.",
+                ])
+                continue
+            if agent=="all" and not missing:
+                self.toast("ALL LOCAL AGENTS INSTALLED",[
+                    "NOTHING WILL BE REINSTALLED.",
+                ])
+                continue
+            ok,message=agent_install.start(agent,helper)
             self.status=message
             details=(["THE GUI REMAINS USABLE WHILE IT DOWNLOADS.",
                       "OPEN THIS MENU AGAIN TO VIEW THE LOG."]
                      if ok else agent_install.tail(7))
-            self.toast(message,details)
+            if ok:self.agent_install_progress()
+            else:self.toast(message,details)
+
+    def agent_install_progress(self):
+        while True:
+            progress=agent_install.progress()
+            active=agent_install.active()
+            percent=progress.percent if progress else (0 if active else 100)
+            label=(agent_install.AGENTS.get(progress.agent,progress.agent.upper())
+                   if progress else "LOCAL AGENTS")
+            phase=progress.phase.replace("_"," ").upper() if progress else agent_install.status()
+            self.chrome("INSTALLING",f"{label} - {phase}")
+            u=self.ui
+            u.frame(52,132,536,54,u.CYAN,4)
+            width=round(520*percent/100)
+            if width:u.rect(60,140,width,38,u.GREEN if not active else u.YELLOW)
+            u.text(260,151,f"{percent}%",u.BG if width>250 else u.INK,3,max_chars=8)
+            if progress:
+                step=min(progress.total,progress.current+1 if active else progress.current)
+                u.text(54,207,f"AGENT {step} / {progress.total}",
+                       u.CYAN,2,max_chars=30)
+            for row,line in enumerate(agent_install.tail(6)):
+                u.text(54,246+row*22,line,u.MUTED,1,max_chars=85)
+            self.footer("B BACKGROUND   STATUS CAN BE REOPENED");u.present()
+            if not active:
+                self.status=agent_install.status()
+                self.toast(self.status,agent_install.tail(7))
+                return
+            event=u.event_timeout(300)
+            if event in ("b","cancel","quit"):
+                self.status="AGENT INSTALLATION RUNNING IN BACKGROUND"
+                return
 
 
 def publish_gui_ready(

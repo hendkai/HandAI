@@ -11,6 +11,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 _HOST = re.compile(r"^(?:[A-Za-z0-9_.-]+@)?(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?$")
 _DISCOVERY_PORTS = {
@@ -194,6 +195,17 @@ def discover_servers(kind: str, iface: str, timeout: float = 0.18) -> list[Disco
         iface,
     )
     return _probe_servers(kind, hosts, timeout)
+
+
+def endpoint_reachable(address:str,timeout:float=1.5) -> bool:
+    """Fast transport check for saved HTTP/WebSocket remote services."""
+    try:
+        parsed=urlsplit(address)
+        port=parsed.port or (443 if parsed.scheme in ("https","wss") else 80)
+        connection=socket.create_connection((parsed.hostname or "",port),timeout=timeout)
+        connection.close();return True
+    except (OSError,ValueError):
+        return False
 
 
 def load(path: Path | None = None) -> list[RemoteDevice]:

@@ -42,7 +42,8 @@ class Target:
     @property
     def display(self) -> str:
         where = self.mode.host or self.mode.endpoint or "on-device"
-        return f"{self.provider.label} - {self.mode.label} ({where}) - {self.workdir}"
+        project = self.workdir.rstrip("/").rsplit("/",1)[-1] or "workspace"
+        return f"{self.provider.label} - {self.mode.label} ({where}) - {project}"
 
 
 def _cd_expr(workdir: str) -> str:
@@ -120,10 +121,11 @@ def build_target(
         # servers often report LC_CTYPE=C/ANSI_X3.4-1968 even though the
         # handheld terminal is UTF-8 capable.
         tmux = ["tmux", "-u", "new-session", "-A", "-s", name, inner]
-        remote_cmd = " ".join(shlex.quote(a) for a in tmux)
+        remote_locale="env LC_ALL=C.UTF-8 LANG=C.UTF-8"
+        remote_cmd = remote_locale+" "+" ".join(shlex.quote(a) for a in tmux)
         argv = ssh_argv(mode.host,remote_cmd,tty=True)
         tmux_prefix="tmux -u"
-        detached=(
+        detached=remote_locale+" "+(
             f"{tmux_prefix} has-session -t {shlex.quote(name)} 2>/dev/null || "
             f"{tmux_prefix} new-session -d -s {shlex.quote(name)} {shlex.quote(inner)}"
         )

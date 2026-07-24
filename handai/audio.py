@@ -23,6 +23,7 @@ import urllib.request
 import wave
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import preferences
 
@@ -547,7 +548,10 @@ def transcribe(wav: Path, language: str = "auto", timeout: float = 180.0) -> tup
     return (bool(text), text or "NO SPEECH DETECTED")
 
 
-def install_model(target: Path | None = None) -> tuple[bool, str]:
+def install_model(
+    target: Path | None = None,
+    progress: Callable[[int,int,str],None] | None = None,
+) -> tuple[bool, str]:
     destination = target or model_path()
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix="whisper-", suffix=".part", dir=destination.parent)
@@ -556,13 +560,21 @@ def install_model(target: Path | None = None) -> tuple[bool, str]:
     digest = hashlib.sha256()
     try:
         with urllib.request.urlopen(MODEL_URL, timeout=30) as response, temp_path.open("wb") as out:
+            try:total=max(1,int(response.headers.get("Content-Length") or 31*1024*1024))
+            except (TypeError,ValueError):total=31*1024*1024
+            downloaded=0
+            if progress:progress(0,total,"downloading")
             while chunk := response.read(1024 * 1024):
                 out.write(chunk)
                 digest.update(chunk)
+                downloaded+=len(chunk)
+                if progress:progress(downloaded,total,"downloading")
+        if progress:progress(downloaded,total,"verifying")
         if digest.hexdigest().lower() != MODEL_SHA256:
             return False, "MODEL CHECKSUM MISMATCH"
         temp_path.replace(destination)
-        return True, f"MODEL READY ({destination.stat().st_size // (1024 * 1024)} MB)"
+        if progress:progress(downloaded,total,"installed")
+        return True, f"VOICE MODEL INSTALLED ({destination.stat().st_size // (1024 * 1024)} MB)"
     except (OSError, urllib.error.URLError) as exc:
         return False, f"MODEL DOWNLOAD FAILED: {exc}"
     finally:
@@ -578,12 +590,43 @@ def parse_bluetooth_devices(text: str) -> list[BluetoothDevice]:
     return found
 
 
+def bluetooth_status() -> tuple[bool,str]:
+    if not shutil.which("bluetoothctl"):
+        return False,"BLUETOOTH CONTROL IS NOT INSTALLED"
+    show=_run(["bluetoothctl","show"],timeout=5)
+    if not show or show.returncode!=0:
+        detail=((show.stderr or show.stdout).strip() if show else "")
+        return False,detail or "BLUETOOTH RADIO WAS NOT DETECTED"
+    if "Powered: yes" not in show.stdout:
+        powered=_run(["bluetoothctl","power","on"],timeout=8)
+        if not powered or powered.returncode!=0:
+            detail=((powered.stderr or powered.stdout).strip() if powered else "")
+            return False,detail or "BLUETOOTH RADIO COULD NOT BE TURNED ON"
+    return True,"BLUETOOTH READY"
+
+
+def scan_bluetooth() -> tuple[list[BluetoothDevice],str]:
+    ready,detail=bluetooth_status()
+    if not ready:return [],detail
+    scan=_run(["bluetoothctl","--timeout","12","scan","on"],timeout=15)
+    listing=_run(["bluetoothctl","devices"],timeout=6)
+    devices=parse_bluetooth_devices(listing.stdout if listing else "")
+    if not devices:
+        failure=((scan.stderr or scan.stdout).strip() if scan and scan.returncode!=0 else "")
+        return [],failure or "NO DEVICES FOUND - PUT HEADPHONES IN PAIRING MODE"
+    result:list[BluetoothDevice]=[]
+    for device in devices:
+        info=_run(["bluetoothctl","info",device.address],timeout=5)
+        connected=bool(info and "Connected: yes" in info.stdout)
+        result.append(BluetoothDevice(device.address,device.label,connected))
+    return result,f"FOUND {len(result)} DEVICE{'S' if len(result)!=1 else ''}"
+
+
 def bluetooth_devices(scan: bool = False) -> list[BluetoothDevice]:
     if not shutil.which("bluetoothctl"):
         return []
     if scan:
-        _run(["bluetoothctl", "--timeout", "8", "scan", "on"], timeout=10)
-        listing = _run(["bluetoothctl", "devices"])
+        return scan_bluetooth()[0]
     else:
         listing = _run(["bluetoothctl", "devices", "Paired"])
     devices = parse_bluetooth_devices(listing.stdout if listing else "")
