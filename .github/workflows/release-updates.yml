@@ -67,5 +67,11 @@ jobs:
             gh release create edge --prerelease \
               --title "HandAI Edge Update" \
               --notes "Automatically built from the latest main branch."
+          while read -r asset; do
+            case "$asset" in
+              handai-update.json|handai-update.tar.gz|handai-update.tar.gz.sha256) ;;
+              *) gh release delete-asset edge "$asset" --yes ;;
+            esac
+          done < <(gh release view edge --json assets --jq '.assets[].name')
           gh release upload edge --clobber \
             dist/handai-update.json dist/*.tar.gz dist/*.sha256
