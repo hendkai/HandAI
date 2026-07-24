@@ -33,7 +33,7 @@ from handai.remote import _export_line
 from handai.router import _cd_expr, build_target, session_name
 from handai.secrets import SecretStore
 from handai import remote, tmux
-from handai import phone, tailscale, voice_control
+from handai import game_forge, phone, tailscale, voice_control
 from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PROVIDER_MARK_PIXELS, PixelCockpit, SDL, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT, _LOWER_FONT
 
 
@@ -167,6 +167,38 @@ class TestFramebufferBootDiagnostic(unittest.TestCase):
 LOCAL = Mode(id="local", label="Local", transport="local", default_workdir="~/work")
 DEVBOX = Mode(id="devbox", label="Devbox", transport="ssh", host="dev@box",
               default_workdir="~/projects")
+
+
+class TestGameForge(unittest.TestCase):
+    def test_parses_marker_bounded_agent_game(self):
+        output=["thinking...",game_forge.BEGIN,
+                '{"title":"Meteor Hop","description":"Dodge falling rocks",'
+                '"kind":"dodger","palette":"sunset","speed":7,"target_score":12}',
+                game_forge.END]
+        spec=game_forge.parse_agent_output(output,"a meteor game")
+        self.assertIsNotNone(spec)
+        self.assertEqual((spec.title,spec.kind,spec.speed),("Meteor Hop","dodger",7))
+
+    def test_rejects_code_and_unknown_game_kinds(self):
+        output=f'{game_forge.BEGIN}\n{{"title":"Shell","kind":"python"}}\n{game_forge.END}'
+        self.assertIsNone(game_forge.parse_agent_output(output))
+        self.assertNotIn("import",game_forge.generation_prompt("anything"))
+
+    def test_local_draft_save_and_load(self):
+        spec=game_forge.draft_from_description("Ein Schlangen Spiel im Wald")
+        self.assertEqual((spec.kind,spec.palette),("snake","forest"))
+        with tempfile.TemporaryDirectory() as directory:
+            path=game_forge.save(spec,Path(directory))
+            self.assertTrue(path.exists())
+            loaded=game_forge.load_all(Path(directory))
+        self.assertEqual(len(loaded),1)
+        self.assertEqual(loaded[0].title,spec.title)
+
+    def test_validation_clamps_numbers_and_sanitizes_filename(self):
+        spec=game_forge.validate({"title":"../../My Game","kind":"collector",
+                                  "speed":999,"target_score":-4})
+        self.assertEqual((spec.speed,spec.target_score),(10,3))
+        self.assertNotIn("/",spec.id)
 
 
 class TestProviders(unittest.TestCase):

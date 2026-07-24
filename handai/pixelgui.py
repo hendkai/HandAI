@@ -11,6 +11,7 @@ import ctypes.util
 import importlib.util
 import json
 import os
+import random
 import select
 import shlex
 import shutil
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 
-from . import agent_install, audio, compose, demo, devices, diagnostics, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux, updater, voice_control
+from . import agent_install, audio, compose, demo, devices, diagnostics, game_forge, hardware_report, music, network, oauth, phone, power, preferences, remote, skill_catalog, skills, tailscale, tmux, updater, voice_control
 from .config import Config, config_path
 from .providers import Mode, Provider
 from .router import build_target
@@ -2218,6 +2219,164 @@ class PixelCockpit:
                 self.status="DEMO SESSION KEPT ACTIVE FOR PHONE KEYBOARD"
                 return
 
+    def game_forge(self):
+        """Create, browse and launch safe agent-designed mini games."""
+        while True:
+            games=game_forge.load_all()
+            items=["CREATE A NEW GAME",*[f"PLAY: {game.title}" for game in games],"BACK"]
+            choice=self.pick("GAME FORGE",items,
+                             subtitle=f"{len(games)} GAMES READY - AI DESIGNS, HANDAI RUNS")
+            if choice in (None,"BACK"):return
+            if choice=="CREATE A NEW GAME":
+                self.create_game()
+            else:
+                index=items.index(choice)-1
+                if 0<=index<len(games):self.play_game(games[index])
+
+    def game_wish(self)->str|None:
+        method=self.pick("DESCRIBE YOUR GAME",
+                         ["SPEAK YOUR IDEA","PHONE / QR INPUT","HANDHELD KEYBOARD","BACK"],
+                         subtitle="A SHORT IDEA IS ENOUGH")
+        if method=="SPEAK YOUR IDEA":
+            source=audio.selected_source(audio.list_sources())
+            if not source:self.toast("NO MICROPHONE FOUND");return None
+            if not audio.model_path().exists():
+                self.toast("VOICE MODEL NOT INSTALLED",["INSTALL IT UNDER VOICE INPUT."]);return None
+            return self.transcribe_voice_command(source)
+        if method=="PHONE / QR INPUT":return self.phone_secret("Describe your game")
+        if method=="HANDHELD KEYBOARD":return self.prompt("WHAT GAME DO YOU WANT?")
+        return None
+
+    def create_game(self):
+        wish=self.game_wish()
+        if not wish:return
+        self.draw_busy("FINDING AN AI GAME DESIGNER")
+        sessions=tmux.list_all(self.cfg.modes)
+        session=None
+        if sessions:
+            choices=[*sessions,"CREATE LOCAL DRAFT"]
+            selected=self.pick("GAME DESIGNER",choices,
+                               lambda item: item if isinstance(item,str) else f"{item.name} [{item.host or 'DEVICE'}]",
+                               subtitle="CHOOSE A RUNNING AGENT OR INSTANT DRAFT")
+            if selected is None:return
+            if not isinstance(selected,str):session=selected
+        spec=None
+        if session:
+            sent,message=tmux.send_text(session,game_forge.generation_prompt(wish))
+            if sent:
+                deadline=time.monotonic()+75
+                while time.monotonic()<deadline:
+                    remaining=max(0,round(deadline-time.monotonic()))
+                    self.chrome("GAME FORGE",f"AI DESIGNING - {remaining}S")
+                    self.ui.frame(42,142,556,120,self.ui.CYAN,4)
+                    self.ui.text(78,172,"BUILDING SAFE GAME SPEC",self.ui.YELLOW,3,max_chars=28)
+                    self.ui.text(110,222,"B CANCELS - AGENT KEEPS RUNNING",self.ui.MUTED,1,max_chars=70)
+                    self.footer("WAIT FOR AGENT   B CANCEL");self.ui.present()
+                    event=self.ui.event_timeout(750)
+                    if event in ("b","cancel","quit"):return
+                    spec=game_forge.parse_agent_output(tmux.capture(session,80),wish)
+                    if spec:break
+            else:self.toast("COULD NOT ASK AGENT",[message])
+        if spec is None:
+            spec=game_forge.draft_from_description(wish)
+            source="LOCAL TEMPLATE"
+        else:source=f"AI SESSION: {session.name}"
+        path=game_forge.save(spec)
+        self.status=f"GAME READY: {spec.title}"
+        action=self.pick("GAME INSTALLED",["PLAY NOW","BACK"],
+                         subtitle=f"{spec.title} / {spec.kind.upper()} / {source}")
+        if action=="PLAY NOW":self.play_game(spec)
+
+    def play_game(self,spec:game_forge.GameSpec):
+        if spec.kind=="snake":self.play_snake(spec)
+        else:self.play_arcade(spec)
+
+    def game_colors(self,palette:str):
+        return {
+            "forest":((7,30,16),(54,211,92),(198,240,120),(238,90,90)),
+            "ocean":((3,22,48),(48,203,255),(245,229,90),(255,94,151)),
+            "sunset":((42,12,34),(255,112,70),(255,218,92),(119,78,255)),
+            "mono":((12,14,16),(230,235,239),(145,154,163),(255,255,255)),
+            "neon":((5,7,25),(36,229,255),(255,220,60),(255,53,190)),
+        }.get(palette,((5,7,25),(36,229,255),(255,220,60),(255,53,190)))
+
+    def game_header(self,spec,score,lives=None):
+        bg,player,goal,danger=self.game_colors(spec.palette);u=self.ui
+        u._clear_now(bg);u._frame_commands=[("clear",bg)]
+        u.text(16,14,spec.title,player,3,max_chars=28)
+        u.text(478,17,f"SCORE {score}",goal,2,max_chars=13)
+        if lives is not None:u.text(18,54,f"LIVES {lives}",danger,1,max_chars=16)
+        u.frame(12,78,616,354,player,3)
+        return bg,player,goal,danger
+
+    def play_arcade(self,spec):
+        rng=random.Random(spec.id+str(spec.created_at));x=300;y=360;score=0;lives=3
+        target=[rng.randrange(35,585),rng.randrange(110,360)]
+        hazards=[[rng.randrange(30,600),rng.randrange(95,260),rng.choice((-1,1))]
+                 for _ in range(2+spec.speed//3)]
+        tick=max(45,180-spec.speed*12)
+        while lives>0 and score<spec.target_score:
+            event=self.ui.event_timeout(tick)
+            if event in ("b","cancel","quit"):return
+            if event=="left":x=max(24,x-18)
+            elif event=="right":x=min(596,x+18)
+            elif event=="up":y=max(90,y-18)
+            elif event=="down":y=min(404,y+18)
+            if spec.kind=="dodger":
+                for hazard in hazards:
+                    hazard[1]+=5+spec.speed
+                    if hazard[1]>410:
+                        hazard[0]=rng.randrange(30,600);hazard[1]=90;score+=1
+                    if abs(x-hazard[0])<18 and abs(y-hazard[1])<18:
+                        lives-=1;hazard[1]=90
+            else:
+                if abs(x-target[0])<22 and abs(y-target[1])<22:
+                    score+=1;target=[rng.randrange(35,585),rng.randrange(105,395)]
+                for hazard in hazards:
+                    hazard[0]+=hazard[2]*(2+spec.speed//2)
+                    if hazard[0]<25 or hazard[0]>600:hazard[2]*=-1
+                    if abs(x-hazard[0])<17 and abs(y-hazard[1])<17:
+                        lives-=1;hazard[0]=rng.randrange(30,600)
+            bg,player,goal,danger=self.game_header(spec,score,lives)
+            if spec.kind=="collector":self.ui.rect(target[0]-8,target[1]-8,16,16,goal)
+            for hx,hy,_ in hazards:self.ui.rect(hx-9,hy-9,18,18,danger)
+            self.ui.rect(x-10,y-10,20,20,player)
+            self.ui.text(168,448,"D-PAD MOVE   B EXIT",player,1,max_chars=52);self.ui.present()
+        self.game_over(spec,score,score>=spec.target_score)
+
+    def play_snake(self,spec):
+        rng=random.Random(spec.id);cell=16;snake=deque([(20,15),(19,15),(18,15)])
+        direction=(1,0);food=(rng.randrange(2,37),rng.randrange(6,25));score=0
+        opposites={(1,0):(-1,0),(-1,0):(1,0),(0,1):(0,-1),(0,-1):(0,1)}
+        tick=max(55,210-spec.speed*13)
+        while score<spec.target_score:
+            event=self.ui.event_timeout(tick)
+            if event in ("b","cancel","quit"):return
+            proposed={"left":(-1,0),"right":(1,0),"up":(0,-1),"down":(0,1)}.get(event)
+            if proposed and proposed!=opposites[direction]:direction=proposed
+            head=(snake[0][0]+direction[0],snake[0][1]+direction[1])
+            if head[0]<1 or head[0]>38 or head[1]<5 or head[1]>26 or head in snake:
+                self.game_over(spec,score,False);return
+            snake.appendleft(head)
+            if head==food:
+                score+=1
+                while food in snake:food=(rng.randrange(2,37),rng.randrange(6,25))
+            else:snake.pop()
+            bg,player,goal,danger=self.game_header(spec,score)
+            self.ui.rect(food[0]*cell,food[1]*cell,cell-2,cell-2,goal)
+            for sx,sy in snake:self.ui.rect(sx*cell,sy*cell,cell-2,cell-2,player)
+            self.ui.text(168,448,"D-PAD STEER   B EXIT",player,1,max_chars=52);self.ui.present()
+        self.game_over(spec,score,True)
+
+    def game_over(self,spec,score,won):
+        bg,player,goal,danger=self.game_colors(spec.palette);u=self.ui
+        u._clear_now(bg);u._frame_commands=[("clear",bg)]
+        u.text(150,126,"YOU WIN!" if won else "GAME OVER",goal if won else danger,5,max_chars=18)
+        u.text(218,220,f"SCORE {score}",player,3,max_chars=20)
+        u.text(134,326,"A PLAY AGAIN   B LIBRARY",player,2,max_chars=40);u.present()
+        event=u.event()
+        if event in ("a","done"):self.play_game(spec)
+
     def run(self):
         # Start the menu theme before onboarding/PIN prompts. The music worker
         # keeps retrying the boot-time audio route until it becomes available.
@@ -2227,7 +2386,8 @@ class PixelCockpit:
         # single provider screen can be exercised in automated GUI tests.
         direct=os.environ.pop("HANDAI_PROVIDER_HOME","")
         direct_oauth=os.environ.pop("HANDAI_OAUTH_HOME","")
-        if not direct and not direct_oauth:
+        direct_game=os.environ.pop("HANDAI_GAME_HOME","")
+        if not direct and not direct_oauth and not direct_game:
             self.first_run()
         if direct:
             provider=next((p for p in self.cfg.providers if p.id==direct),None)
@@ -2238,7 +2398,12 @@ class PixelCockpit:
         if os.environ.pop("HANDAI_VOICE_HOME","")=="1":self.voice_input()
         if os.environ.pop("HANDAI_AUDIO_HOME","")=="1":self.audio_settings()
         if os.environ.pop("HANDAI_MUSIC_HOME","")=="1":self.music_settings()
-        menu=[("DEMO MODE",self.demo_mode),("NEW SESSION",self.new_session),("ACTIVE SESSIONS",self.sessions),("PROVIDERS / LOGIN",self.providers),("SKILLS HUB",self.skill_screen),("NETWORK",self.network),("VOICE INPUT",self.voice_input),("PHONE KEYBOARD",self.phone_keyboard),("INSTALL LOCAL AGENTS",self.install_agents),("SETTINGS",self.settings),("SHUTDOWN",self.shutdown)]
+        if direct_game=="1":
+            self.play_game(game_forge.validate({
+                "title":"Meteor Garden","description":"Collect stars and avoid meteors",
+                "kind":"collector","palette":"neon","speed":6,"target_score":12,
+            }))
+        menu=[("DEMO MODE",self.demo_mode),("GAME FORGE",self.game_forge),("NEW SESSION",self.new_session),("ACTIVE SESSIONS",self.sessions),("PROVIDERS / LOGIN",self.providers),("SKILLS HUB",self.skill_screen),("NETWORK",self.network),("VOICE INPUT",self.voice_input),("PHONE KEYBOARD",self.phone_keyboard),("INSTALL LOCAL AGENTS",self.install_agents),("SETTINGS",self.settings),("SHUTDOWN",self.shutdown)]
         idx=0
         while True:
             self.chrome("HOME",self.status)

@@ -34,6 +34,13 @@ tmux sessions.
 | OpenCode provider home | OpenClaw provider home |
 | [![HandAI OpenCode provider home](docs/images/handai-opencode-provider.png)](docs/images/handai-opencode-provider.png) | [![HandAI OpenClaw provider home](docs/images/handai-openclaw-provider.png)](docs/images/handai-openclaw-provider.png) |
 
+### AI-generated games
+
+[![A Game Forge mini game running in HandAI](docs/images/handai-game-forge.png)](docs/images/handai-game-forge.png)
+
+Game Forge turns a spoken or typed request into a validated mini-game
+specification and installs it in the persistent on-device game library.
+
 The native interface uses a 640×480 logical canvas and can be controlled
 entirely with the D-pad, `A`, and `B`. Additional unedited hardware photographs
 are welcome; never include credentials, tokens, or private repository names.
@@ -56,6 +63,9 @@ Provider homes use recognizable pixel adaptations of the original marks; see
 - **Bounded Codex voice control:** an authenticated Codex session can select
   only from HandAI's fixed GUI action list. It cannot emit arbitrary shell
   commands, and destructive actions retain physical confirmation.
+- **Game Forge:** describe a mini game by voice, phone, or handheld keyboard.
+  A connected agent designs a validated game specification and HandAI installs
+  it into the on-device library for immediate D-pad play.
 - **Online updates:** checksum-verified application updates install atomically
   on the data partition, with manual rollback and automatic startup fallback.
 - **Offline soundtrack:** six CC0 tracks by Zane Little Music ship with the
@@ -172,9 +182,9 @@ rolling [edge release](https://github.com/hendkai/HandAI/releases/tag/edge),
 checks its declared size and SHA-256 digest, installs it under
 `/data/handai/updates`, and switches versions atomically after restart.
 
-Configuration, credentials, downloaded voice models, local agents, and projects
-remain untouched. Kernel, bootloader, base-library, and partition changes still
-require a complete image. See [Updates](docs/UPDATES.md).
+Configuration, credentials, downloaded voice models, generated games, local
+agents, and projects remain untouched. Kernel, bootloader, base-library, and
+partition changes still require a complete image. See [Updates](docs/UPDATES.md).
 
 ## Documentation
 
@@ -185,6 +195,7 @@ require a complete image. See [Updates](docs/UPDATES.md).
 - [Skills hub](docs/SKILLS.md)
 - [Phone keyboard](docs/PHONE_KEYBOARD.md)
 - [Voice input](docs/VOICE_INPUT.md)
+- [Game Forge](docs/GAME_FORGE.md)
 - [Application updates](docs/UPDATES.md)
 - [Chiptune album](docs/CHIPTUNE_ALBUM.md)
 
