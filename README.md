@@ -25,10 +25,7 @@ tmux sessions.
 
 ## HandAI on the RG35xxSP
 
-| Real handheld capture | Shipped HandAI boot artwork |
-|---|---|
-| [![HandAI session diagnostics on an RG35xxSP](docs/images/handai-rg35xxsp-session.jpg)](docs/images/handai-rg35xxsp-session.jpg) | [![HandAI boot screen](docs/images/handai-boot-screen.png)](docs/images/handai-boot-screen.png) |
-| Real hardware during session diagnostics | Boot artwork from the current RG35xxSP image |
+[![HandAI boot screen](docs/images/handai-boot-screen.png)](docs/images/handai-boot-screen.png)
 
 The native interface uses a 640×480 logical canvas and can be controlled
 entirely with the D-pad, `A`, and `B`. Additional unedited hardware photographs
