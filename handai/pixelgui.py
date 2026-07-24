@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from dataclasses import dataclass
@@ -506,7 +507,38 @@ class SDL:
     def present(self,capture=True):
         self.s.SDL_RenderPresent(self.renderer)
         if capture:self._last_frame_commands=list(self._frame_commands)
+        target=os.environ.get("HANDAI_CAPTURE_FRAME")
+        if target and len(self._frame_commands)>1:
+            self.capture_frame(Path(target))
+            os.environ.pop("HANDAI_CAPTURE_FRAME",None)
         self._record_frame=True
+
+    def capture_frame(self,target:Path):
+        """Write the current logical 640x480 frame as a deterministic PNG."""
+        pixels=bytearray(self.W*self.H*3)
+        for command in self._frame_commands:
+            if command[0]=="clear":
+                color=command[1]
+                pixels[:]=bytes(color)*(self.W*self.H)
+                continue
+            _,x,y,w,h,color=command
+            left=max(0,x);top=max(0,y);right=min(self.W,x+w);bottom=min(self.H,y+h)
+            if left>=right or top>=bottom:continue
+            row=bytes(color)*(right-left)
+            for py in range(top,bottom):
+                start=(py*self.W+left)*3
+                pixels[start:start+len(row)]=row
+        raw=b"".join(b"\0"+pixels[y*self.W*3:(y+1)*self.W*3]
+                     for y in range(self.H))
+        def chunk(kind:bytes,data:bytes)->bytes:
+            return (struct.pack(">I",len(data))+kind+data+
+                    struct.pack(">I",zlib.crc32(kind+data)&0xffffffff))
+        png=(b"\x89PNG\r\n\x1a\n"+
+             chunk(b"IHDR",struct.pack(">IIBBBBB",self.W,self.H,8,2,0,0,0))+
+             chunk(b"IDAT",zlib.compress(raw,9))+chunk(b"IEND",b""))
+        target.parent.mkdir(parents=True,exist_ok=True)
+        temporary=target.with_suffix(target.suffix+".tmp")
+        temporary.write_bytes(png);temporary.replace(target)
     def _decode_event(self,buf):
         typ=int.from_bytes(bytes(buf[0:4]),"little")
         if typ==0x100:return "quit"

@@ -25,7 +25,10 @@ tmux sessions.
 
 ## HandAI on the RG35xxSP
 
-[![HandAI boot screen](docs/images/handai-boot-screen.png)](docs/images/handai-boot-screen.png)
+| Main cockpit | Claude provider home |
+|---|---|
+| [![HandAI main cockpit](docs/images/handai-home.png)](docs/images/handai-home.png) | [![HandAI Claude provider home](docs/images/handai-claude-provider.png)](docs/images/handai-claude-provider.png) |
+| Sessions, providers, network, voice, phone input, agents, and settings | Ready actions for sessions, OAuth, remote targets, connection tests, and skills |
 
 The native interface uses a 640×480 logical canvas and can be controlled
 entirely with the D-pad, `A`, and `B`. Additional unedited hardware photographs

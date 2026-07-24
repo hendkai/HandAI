@@ -140,6 +140,19 @@ class TestFramebufferBootDiagnostic(unittest.TestCase):
         self.assertEqual(bootdiag._progress_width(552, -1), 0)
         self.assertEqual(bootdiag._progress_width(552, 50), 276)
         self.assertEqual(bootdiag._progress_width(552, 101), 552)
+
+    def test_pixel_frame_capture_writes_real_640x480_png(self):
+        ui=SDL.__new__(SDL)
+        ui._frame_commands=[
+            ("clear",(1,2,3)),
+            ("rect",10,20,30,40,(4,5,6)),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            target=Path(d)/"frame.png"
+            ui.capture_frame(target)
+            payload=target.read_bytes()
+        self.assertTrue(payload.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(struct.unpack(">II",payload[16:24]),(640,480))
         self.assertEqual(bootdiag.BOOT_STAGES[bootdiag._stage_index(62)], "DRIVERS")
         self.assertEqual(bootdiag.BOOT_STAGES[bootdiag._stage_index(96)], "GUI")
 
