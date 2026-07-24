@@ -202,6 +202,8 @@ grep -Fq 'return ["CASE"]' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	exit 1
 }
 grep -q 'def _alsa_volume_controls' "$TMP/rootfs/opt/handai/handai/audio.py" &&
+	grep -q 'def parse_aplay_hardware' "$TMP/rootfs/opt/handai/handai/audio.py" &&
+	grep -Fq '["aplay","-q","-D",sink.id' "$TMP/rootfs/opt/handai/handai/music.py" &&
 	grep -q 'route_h700_codec' "$TMP/rootfs/etc/init.d/S45handai-audio" &&
 	grep -q 'AUDIO_ERROR' "$TMP/rootfs/usr/sbin/handai-boot-log" || {
 	echo "H700 PipeWire-to-ALSA volume fallback is missing" >&2
@@ -216,7 +218,9 @@ grep -q 'def discover_servers' "$TMP/rootfs/opt/handai/handai/devices.py" &&
 }
 grep -q 'class MediaKeyInput' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
 	grep -q '115: "volume_up"' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
-	grep -q 'handle_system_action' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
+	grep -q 'handle_system_action' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -q 'def restore_frame' "$TMP/rootfs/opt/handai/handai/pixelgui.py" &&
+	grep -Fq 'present(capture=False)' "$TMP/rootfs/opt/handai/handai/pixelgui.py" || {
 	echo "RG35XXSP hardware volume-key support is missing" >&2
 	exit 1
 }

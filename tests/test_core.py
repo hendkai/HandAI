@@ -33,7 +33,7 @@ from handai.router import _cd_expr, build_target, session_name
 from handai.secrets import SecretStore
 from handai import remote, tmux
 from handai import phone, tailscale
-from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PixelCockpit, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT, _LOWER_FONT
+from handai.pixelgui import DEEPLAY_CONTROLLER_MAPPING, EvdevInput, MediaKeyInput, OSK_CHARS, PixelCockpit, SDL, THEMES, load_theme, save_theme, provider_actions, provider_brand, openclaw_gateway_health_argv, osk_tokens, publish_gui_ready, _FONT, _LOWER_FONT
 
 
 def _claude():
@@ -362,7 +362,8 @@ class TestNativeOAuth(unittest.TestCase):
             def rect(self,*args):calls.append(("rect",args))
             def frame(self,*args):calls.append(("frame",args))
             def text(self,*args,**kwargs):calls.append(("text",args))
-            def present(self):calls.append(("present",()))
+            def restore_frame(self):calls.append(("restore_frame",()))
+            def present(self,*args,**kwargs):calls.append(("present",(args,kwargs)))
         cockpit=object.__new__(PixelCockpit)
         cockpit.ui=FakeUI();cockpit.status=""
         with patch.object(audio,"selected_sink",return_value=None), \
@@ -372,7 +373,25 @@ class TestNativeOAuth(unittest.TestCase):
             cockpit.handle_system_action("volume_up")
         set_volume.assert_called_once_with("output",50,False,sink=None)
         self.assertEqual(cockpit.status,"OUTPUT 50%")
+        self.assertTrue(any(call[0]=="restore_frame" for call in calls))
+        self.assertTrue(any(call[0]=="present" and call[1][1]=={"capture":False}
+                            for call in calls))
         self.assertTrue(any(call[0]=="present" for call in calls))
+
+    def test_transient_osd_replays_last_complete_frame(self):
+        ui=object.__new__(SDL)
+        ui._record_frame=True
+        ui._last_frame_commands=[
+            ("clear",(1,2,3)),("rect",10,20,30,40,(4,5,6))
+        ]
+        calls=[]
+        ui._clear_now=lambda color:calls.append(("clear",color))
+        ui._rect_now=lambda *args:calls.append(("rect",args))
+        ui.restore_frame()
+        self.assertEqual(calls,[
+            ("clear",(1,2,3)),("rect",(10,20,30,40,(4,5,6)))
+        ])
+        self.assertFalse(ui._record_frame)
 
     def test_standard_chrome_pins_battery_to_top_right(self):
         class FakeUI:
@@ -1118,6 +1137,16 @@ class TestVoiceInput(unittest.TestCase):
         got=audio.parse_arecord_list(raw)
         self.assertEqual([x.id for x in got],["default","hw:CARD=USB,DEV=0","plughw:CARD=USB,DEV=0"])
 
+    def test_aplay_hardware_parser_finds_direct_h700_codec(self):
+        raw=("card 0: audiocodec [audiocodec], device 0: "
+             "SUNXI-CODEC sunxi-codec-0 []\n")
+        self.assertEqual(audio.parse_aplay_hardware(raw),[
+            audio.AudioSink(
+                "plughw:0,0","ALSA audiocodec SUNXI-CODEC sunxi-codec-0 []",
+                "alsa",
+            )
+        ])
+
     def test_windows_directshow_microphone_parser(self):
         raw='[in#0 @ 123] "Living Room Mic" (audio)\n[in#0 @ 123]   Alternative name "@device_cm_x"\n'
         self.assertEqual(audio.parse_dshow_devices(raw),[
@@ -1199,6 +1228,24 @@ class TestVoiceInput(unittest.TestCase):
             self.assertGreater(signal.rms_percent,1)
             self.assertFalse(signal.silent)
             self.assertFalse(signal.clipped)
+
+    def test_music_player_targets_selected_direct_alsa_sink(self):
+        sink=audio.AudioSink("plughw:0,0","H700 Internal","alsa")
+        with patch.object(music.audio,"selected_sink",return_value=sink), \
+                patch.object(music.shutil,"which",return_value="/usr/bin/tool"):
+            self.assertEqual(
+                music.player_argv(Path("theme.wav")),
+                ["aplay","-q","-D","plughw:0,0","theme.wav"],
+            )
+
+    def test_music_player_targets_pipewire_sink_without_default_dependency(self):
+        sink=audio.AudioSink("51","H700 Codec","pipewire")
+        with patch.object(music.audio,"selected_sink",return_value=sink), \
+                patch.object(music.shutil,"which",return_value="/usr/bin/tool"):
+            self.assertEqual(
+                music.player_argv(Path("theme.wav")),
+                ["pw-play","--target=51","theme.wav"],
+            )
 
     def test_signal_analysis_detects_silence_and_clipping(self):
         with tempfile.TemporaryDirectory() as d:

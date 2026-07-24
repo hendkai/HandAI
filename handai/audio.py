@@ -133,6 +133,22 @@ def parse_arecord_list(text: str) -> list[AudioSource]:
     return found
 
 
+def parse_aplay_hardware(text: str) -> list[AudioSink]:
+    """Parse `aplay -l` into direct plughw playback targets."""
+    found: list[AudioSink] = []
+    for line in str(text).splitlines():
+        match = re.match(
+            r"card\s+(\d+):\s*([^\[]+)\[[^\]]*\],\s*device\s+(\d+):\s*(.*)",
+            line.strip(), re.IGNORECASE,
+        )
+        if not match:
+            continue
+        card, card_name, device, description = match.groups()
+        label = " ".join((card_name.strip(), description.strip())).strip()
+        found.append(AudioSink(f"plughw:{card},{device}",f"ALSA {label}","alsa"))
+    return found
+
+
 def parse_dshow_devices(text: str) -> list[AudioSource]:
     found: list[AudioSource] = []
     for line in str(text).splitlines():
@@ -173,16 +189,25 @@ def list_sources() -> list[AudioSource]:
 
 def list_sinks() -> list[AudioSink]:
     sinks: list[AudioSink] = []
+    # Prefer a concrete PipeWire target when one exists; unlike the former
+    # unqualified pw-play call this does not depend on a default sink. Direct
+    # ALSA stays available when WirePlumber did not create any H700 node.
     if shutil.which("pw-dump"):
         result = _run(["pw-dump"])
         if result and result.returncode == 0:
             sinks.extend(parse_pipewire_sinks(result.stdout))
+    if shutil.which("aplay"):
+        hardware = _run(["aplay", "-l"])
+        if hardware and hardware.returncode == 0:
+            sinks.extend(parse_aplay_hardware(hardware.stdout))
     if not sinks and shutil.which("aplay"):
         result = _run(["aplay", "-L"])
         if result and result.returncode == 0:
             for source in parse_arecord_list(result.stdout):
                 sinks.append(AudioSink(source.id, source.label, "alsa"))
-    return sinks
+    unique: dict[tuple[str,str],AudioSink] = {}
+    for sink in sinks:unique[(sink.backend,sink.id)]=sink
+    return list(unique.values())
 
 
 def selected_source(sources: list[AudioSource] | None = None) -> AudioSource | None:

@@ -101,11 +101,16 @@ def scaled_track(track: Track, level: int) -> Path:
     return target
 
 
-def player_argv(path: Path) -> list[str] | None:
-    if shutil.which("pw-play"):
-        return ["pw-play", str(path)]
+def player_argv(path: Path, sink: audio.AudioSink | None = None) -> list[str] | None:
+    sink=sink or audio.selected_sink()
+    if sink and sink.backend=="alsa" and shutil.which("aplay"):
+        return ["aplay","-q","-D",sink.id,str(path)]
+    if sink and sink.backend=="pipewire" and shutil.which("pw-play"):
+        return ["pw-play",f"--target={sink.id}",str(path)]
     if shutil.which("aplay"):
-        return ["aplay", "-q", str(path)]
+        return ["aplay","-q",str(path)]
+    if shutil.which("pw-play"):
+        return ["pw-play",str(path)]
     if os.name == "nt" and shutil.which("ffplay"):
         return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(path)]
     return None
@@ -173,8 +178,16 @@ class MusicPlayer:
                 continue
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             try:
-                process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.DEVNULL, creationflags=flags)
+                log_path=audio.state_dir().parent/"audio.log"
+                log_path.parent.mkdir(parents=True,exist_ok=True)
+                with log_path.open("ab",buffering=0) as error_log:
+                    error_log.write(
+                        ("PLAYBACK | "+" ".join(str(part) for part in argv)+"\n").encode()
+                    )
+                    process = subprocess.Popen(
+                        argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                        stderr=error_log,creationflags=flags,
+                    )
             except OSError:
                 self._wake.wait(2)
                 continue

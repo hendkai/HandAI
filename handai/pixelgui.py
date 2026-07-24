@@ -399,6 +399,8 @@ class SDL:
         try: self.s=ctypes.CDLL(name)
         except OSError as e: raise RuntimeError(f"SDL2 unavailable: {e}") from e
         self._bind(); self.window=None; self.renderer=None; self.pad=None; self.evdev=None;self.media_keys=None
+        self._frame_commands:list[tuple]=[];self._last_frame_commands:list[tuple]=[]
+        self._record_frame=True
         self.system_action_handler:Callable[[str],None]|None=None
         self._last_system_action="";self._last_system_time=0.0
         self.button_map=preferences.button_map()
@@ -469,8 +471,11 @@ class SDL:
         self.s.SDL_Quit()
 
     def color(self,c): self.s.SDL_SetRenderDrawColor(self.renderer,*c,255)
-    def rect(self,x,y,w,h,c):
+    def _rect_now(self,x,y,w,h,c):
         self.color(c); r=Rect(x,y,w,h); self.s.SDL_RenderFillRect(self.renderer,ctypes.byref(r))
+    def rect(self,x,y,w,h,c):
+        self._rect_now(x,y,w,h,c)
+        if self._record_frame:self._frame_commands.append(("rect",x,y,w,h,c))
     def frame(self,x,y,w,h,c,th=3):
         self.rect(x,y,w,th,c); self.rect(x,y+h-th,w,th,c); self.rect(x,y,th,h,c); self.rect(x+w-th,y,th,h,c)
     def text(self,x,y,value,c=None,scale=2,max_chars=None,case_sensitive=False):
@@ -482,8 +487,25 @@ class SDL:
                 for gx,bit in enumerate(row):
                     if bit=="1": self.rect(x+gx*scale,y+gy*scale,scale,scale,c)
             x+=6*scale
-    def clear(self): self.color(self.BG); self.s.SDL_RenderClear(self.renderer)
-    def present(self): self.s.SDL_RenderPresent(self.renderer)
+    def _clear_now(self,c):
+        self.color(c);self.s.SDL_RenderClear(self.renderer)
+    def clear(self):
+        self._clear_now(self.BG)
+        if self._record_frame:self._frame_commands=[("clear",self.BG)]
+    def restore_frame(self):
+        """Replay the last complete frame before drawing a transient OSD.
+
+        SDL render backbuffer contents are undefined after Present, which is
+        especially visible with the RG35XXSP Mali backend.
+        """
+        self._record_frame=False
+        for command in self._last_frame_commands:
+            if command[0]=="clear":self._clear_now(command[1])
+            else:self._rect_now(*command[1:])
+    def present(self,capture=True):
+        self.s.SDL_RenderPresent(self.renderer)
+        if capture:self._last_frame_commands=list(self._frame_commands)
+        self._record_frame=True
     def _decode_event(self,buf):
         typ=int.from_bytes(bytes(buf[0:4]),"little")
         if typ==0x100:return "quit"
@@ -577,11 +599,13 @@ class PixelCockpit:
         ok,msg=audio.set_volume("output",percent,muted,sink=sink)
         self.status=msg if ok else f"VOLUME FAILED: {msg}"
         u=self.ui;color=u.PINK if muted or not ok else u.GREEN
+        if hasattr(u,"restore_frame"):u.restore_frame()
         u.rect(198,76,244,62,u.PANEL2);u.frame(198,76,244,62,color,3)
         label="MUTED" if muted and ok else f"VOLUME {percent}%" if ok else "AUDIO ERROR"
         u.text(222,90,label,color,3,max_chars=18)
         if not ok:u.text(208,120,msg,color,1,max_chars=36)
-        u.present()
+        try:u.present(capture=False)
+        except TypeError:u.present()
 
     def chrome(self,title:str,subtitle:str=""):
         u=self.ui; u.clear(); u.rect(0,0,640,58,u.PANEL); u.rect(0,55,640,3,u.CYAN)
