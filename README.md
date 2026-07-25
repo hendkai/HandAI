@@ -165,6 +165,18 @@ template, preserves its proven H700 boot layout, replaces the root system with
 HandAI, and creates a fresh persistent data partition. The large template and
 generated images are never committed.
 
+Ready-made images are attached to the
+[latest release](https://github.com/hendkai/HandAI/releases/latest). To package
+your own build for publication:
+
+```bash
+sudo bash scripts/package-release.sh /path/to/sdcard.img v0.1.0
+```
+
+This zeros the unused space, re-audits the image, and compresses the 5.6 GiB
+result to roughly 350 MiB. See
+[Release packaging](docs/DISTRO.md#release-packaging).
+
 Flash from native Linux:
 
 ```bash

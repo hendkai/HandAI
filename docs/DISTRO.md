@@ -80,6 +80,66 @@ Always audit the result:
 bash scripts/audit-image.sh buildroot/output/images/sdcard.img
 ```
 
+## Release packaging
+
+A freshly built image is 5.6 GiB and compresses poorly, because it inherits the
+pinned vendor template: the deleted vendor payload still occupies the free space
+of the boot partition. `scripts/package-release.sh` works on a copy, overwrites
+the free space of the boot and `handai-data` partitions with zeros, re-audits the
+result, and compresses it. Files, partition layout, and the cold-boot region stay
+untouched; the flashed system is identical.
+
+```bash
+sudo bash scripts/package-release.sh \
+	~/handai-build/buildroot/output/images/sdcard.img v0.1.0
+```
+
+The loop mounts need root. When the image no longer sits next to the Buildroot
+output, point `HOST_BIN` at the host tools that `audit-image.sh` uses:
+
+```bash
+sudo HOST_BIN=~/handai-build/buildroot/output/host/bin \
+	bash scripts/package-release.sh dist/sdcard.img v0.1.0
+```
+
+The script writes three files to the output directory (`dist` by default):
+
+| File | Purpose |
+|---|---|
+| `FLASH-THIS-HandAI-OS-RG35XXSP-<version>-<commit>.img` | Local flashing |
+| `<same name>.img.xz` | The published download, roughly 350 MiB |
+| `<same name>.img.sha256`, `<same name>.img.xz.sha256` | Checksums of both forms |
+
+Zeroing matters for publication: without it the compressed image exceeds 2 GiB,
+which is the maximum size of a single GitHub release asset. The script warns when
+the result is still too large.
+
+## Publishing a release
+
+1. Tag the commit the image was built from and push the tag. The
+   `Release update bundle` workflow then creates the GitHub release and attaches
+   the application update bundle (`handai-update.json`, `handai-update.tar.gz`,
+   and its checksum).
+
+   ```bash
+   git tag -a v0.1.0 -m "HandAI v0.1.0"
+   git push origin v0.1.0
+   ```
+
+2. Attach the packaged image to the same release:
+
+   ```bash
+   gh release upload v0.1.0 \
+   	dist/FLASH-THIS-HandAI-OS-RG35XXSP-v0.1.0-<commit>.img.xz \
+   	dist/FLASH-THIS-HandAI-OS-RG35XXSP-v0.1.0-<commit>.img.xz.sha256 \
+   	dist/FLASH-THIS-HandAI-OS-RG35XXSP-v0.1.0-<commit>.img.sha256
+   ```
+
+Publish only images whose audit passed and that were verified on hardware; see
+[Hardware-dependent validation](#hardware-dependent-validation). Pushes to `main`
+keep updating the rolling `edge` release, which is what devices see under
+**Settings → Software Update**.
+
 ## Variants
 
 | Defconfig | Local runtime | Purpose |

@@ -60,5 +60,6 @@ jobs:
             scripts/build-qemu.sh \
             scripts/build-image.sh \
             scripts/flash.sh \
+            scripts/package-release.sh \
             scripts/install-build-deps.sh \
             scripts/qemu-smoke.sh

@@ -1,7 +1,8 @@
 # HandAI — dev convenience targets (host-side; the image builds under handai-os/)
 PY ?= python3
 
-.PHONY: help check test run demo install-config lint firmware audit-image
+.PHONY: help check test run demo install-config lint firmware audit-image \
+	package-release
 
 help:
 	@echo "make check          validate example config, list providers/modes"
@@ -11,6 +12,8 @@ help:
 	@echo "make install-config seed ~/.config/handai/handai.json from the example"
 	@echo "make firmware        fetch + verify the RG35xxSP boot-layout template"
 	@echo "make audit-image IMAGE=path/to/sdcard.img  verify a built image"
+	@echo "make package-release IMAGE=path/to/sdcard.img VERSION=v0.1.0"
+	@echo "                    zero, audit and compress an image for release (needs root)"
 
 check:
 	HANDAI_CONFIG=config/handai.example.json HANDAI_CLOUD_HOST=cloud@sandbox \
@@ -40,3 +43,7 @@ firmware:
 
 audit-image:
 	bash scripts/audit-image.sh "$(IMAGE)"
+
+# Zero the unused space, re-audit, and compress into a single release asset.
+package-release:
+	sudo bash scripts/package-release.sh "$(IMAGE)" "$(VERSION)" "$(or $(OUTPUT_DIR),dist)"
