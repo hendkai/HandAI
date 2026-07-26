@@ -35,9 +35,16 @@ grow_data_partition() {
 			fi
 		fi
 
-		# This is safe and idempotent. If the running kernel could not refresh
-		# partition 4 while boot-resource is mounted, the next boot completes it.
-		resize2fs "$data_dev" || true
+		# The seed filesystem is copied from an image and can require its journal
+		# or free-space counters to be reconciled before resize2fs accepts it.
+		# Exit codes 0 (clean) and 1 (repairs made) are both safe to continue.
+		e2fsck -p "$data_dev"
+		fsck_status=$?
+		if [ "$fsck_status" -le 1 ]; then
+			resize2fs "$data_dev" || true
+		else
+			echo "filesystem check failed with status $fsck_status; skipping resize"
+		fi
 		echo "after-size=$(cat "/sys/class/block/$part/size" 2>/dev/null || echo unknown)"
 	} >"$GROW_LOG" 2>&1
 	/usr/sbin/handai-boot-log STORAGE_GROW \

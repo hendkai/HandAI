@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Id": "dev.handai.locktoggle",
+    "Name": "Bildschirmsperre umschalten",
+    "Description": "Verhindert bei Bedarf die automatische Bildschirmsperre",
+    "Icon": "system-lock-screen",
+    "Version": "1.0",
+    "License": "MIT"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -112,6 +112,7 @@ for path in \
 	sbin/sfdisk \
 	usr/sbin/partx \
 	usr/bin/flock \
+	sbin/e2fsck \
 	sbin/resize2fs \
 	usr/bin/curl \
 	bin/bash \
@@ -151,6 +152,13 @@ for path in \
 	usr/lib/libGLESv2.so.2; do
 	require_file "$path"
 done
+
+find "$TMP/rootfs/usr/lib" -type f \
+	-path '*/python*/lib-dynload/zlib*.so' -print -quit |
+	grep -q . || {
+	echo "Python zlib module is missing from rootfs; cockpit cannot start" >&2
+	exit 1
+}
 if [ "$REMOTE_VARIANT" -eq 0 ]; then
 	for path in usr/bin/node usr/bin/npm usr/bin/git usr/bin/rg usr/bin/xz; do
 		require_file "$path"
@@ -389,6 +397,11 @@ grep -q 'sfdisk --no-reread -N 4' \
 grep -q 'blkid -s LABEL -o value' \
 	"$TMP/rootfs/etc/init.d/S06handai-storage" || {
 	echo "data expansion is not protected by a filesystem-label check" >&2
+	exit 1
+}
+grep -q 'e2fsck -p.*data_dev' \
+	"$TMP/rootfs/etc/init.d/S06handai-storage" || {
+	echo "data expansion does not repair the seed filesystem before resize2fs" >&2
 	exit 1
 }
 grep -q 'monitor.bluez.seat-monitoring = disabled' \
