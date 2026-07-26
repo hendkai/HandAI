@@ -81,7 +81,33 @@ if [ -d output/host ] && [ "$PREVIOUS_HEADERS" != "$CURRENT_HEADERS" ]; then
 fi
 make handai-dirclean >/dev/null 2>&1 || true
 echo ">> building (the first toolchain build takes a while)..."
-make -j"$(nproc)"
+BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
+make_args=(-j"$BUILD_JOBS")
+if [ -n "${DISTCC_HOSTS:-}" ]; then
+	DISTCC_BIN="${DISTCC_BIN:-$(command -v distcc || true)}"
+	if [ -z "$DISTCC_BIN" ]; then
+		echo "DISTCC_HOSTS is set, but distcc is not installed" >&2
+		exit 2
+	fi
+	TARGET_CROSS="$BR/output/host/bin/aarch64-buildroot-linux-gnu-"
+	DISTCC_WRAPPER_DIR="$BUILD_DIR/distcc-bin"
+	mkdir -p "$DISTCC_WRAPPER_DIR"
+	ln -sfn "$SRC/scripts/distcc-cross-wrapper" \
+		"$DISTCC_WRAPPER_DIR/aarch64-buildroot-linux-gnu-gcc"
+	ln -sfn "$SRC/scripts/distcc-cross-wrapper" \
+		"$DISTCC_WRAPPER_DIR/aarch64-buildroot-linux-gnu-g++"
+	export DISTCC_HOSTS
+	export DISTCC_BACKOFF_PERIOD="${DISTCC_BACKOFF_PERIOD:-0}"
+	export DISTCC_BIN
+	export HANDAI_TARGET_CROSS="$BR/output/host/bin/"
+	make_args+=(
+		"TARGET_CC=$DISTCC_WRAPPER_DIR/aarch64-buildroot-linux-gnu-gcc"
+		"TARGET_CXX=$DISTCC_WRAPPER_DIR/aarch64-buildroot-linux-gnu-g++"
+	)
+	echo ">> distcc workers: $DISTCC_HOSTS"
+	echo ">> parallel jobs: $BUILD_JOBS"
+fi
+make "${make_args[@]}"
 
 IMG="$BR/output/images/sdcard.img"
 echo

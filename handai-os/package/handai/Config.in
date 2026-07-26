@@ -2,6 +2,7 @@ config BR2_PACKAGE_HANDAI
 	bool "handai"
 	select BR2_PACKAGE_PYTHON3
 	select BR2_PACKAGE_PYTHON3_CURSES  # cockpit UI — without it `import curses` fails
+	select BR2_PACKAGE_PYTHON3_ZLIB  # pixel GUI PNG encoder and boot diagnostics
 	select BR2_PACKAGE_TMUX
 	select BR2_PACKAGE_OPENSSH
 	select BR2_PACKAGE_CA_CERTIFICATES

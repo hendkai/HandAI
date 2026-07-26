@@ -305,6 +305,19 @@ class TestProviders(unittest.TestCase):
               "default_workdir":"~/work"}],
         )
 
+    def test_device_image_keeps_required_python_and_storage_tools(self):
+        root=Path(__file__).parents[1]
+        package_config=(root/"handai-os"/"package"/"handai"/"Config.in").read_text("utf-8")
+        self.assertIn("select BR2_PACKAGE_PYTHON3_ZLIB",package_config)
+        for name in ("rg35xxsp_handai_defconfig","rg35xxsp_handai_remote_defconfig"):
+            defconfig=(root/"handai-os"/"configs"/name).read_text("utf-8")
+            self.assertIn("BR2_PACKAGE_E2FSPROGS=y",defconfig)
+        storage=(root/"handai-os"/"board"/"rg35xxsp"/"rootfs-overlay"/
+                 "etc"/"init.d"/"S06handai-storage").read_text("utf-8")
+        self.assertIn('e2fsck -p "$data_dev"',storage)
+        audit=(root/"scripts"/"audit-image.sh").read_text("utf-8")
+        self.assertIn("lib-dynload/zlib*.so",audit)
+
 
 class TestPixelGuiPure(unittest.TestCase):
     def test_wrap_keeps_words_and_width(self):

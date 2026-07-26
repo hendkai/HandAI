@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Id": "dev.handai.buildprogress",
+    "Name": "HandAI Build Progress",
+    "Description": "Shows the current HandAI image build progress",
+    "Icon": "applications-development",
+    "Version": "1.0",
+    "License": "MIT"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

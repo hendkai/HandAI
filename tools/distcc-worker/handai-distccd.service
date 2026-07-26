@@ -1,0 +1,14 @@
+[Unit]
+Description=HandAI Buildroot distcc worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=/home/hendrik/handai-build/buildroot/output/host/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+ExecStart=/usr/bin/distccd --no-detach --log-stderr --listen 0.0.0.0 --port 3632 --allow 192.168.178.107/32 --enable-tcp-insecure --jobs 4
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
